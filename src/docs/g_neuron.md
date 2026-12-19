@@ -65,5 +65,6 @@ if (neuron.Create(&neuron, &page, 0)) {
 ## Common mistakes / tips
 - Call `g_neuron_vtable()` before `Create()`.
 - The caller owns all page buffers.
-- `Destroy()` resets state; it does not free your memory.
+- `Destroy()` resets state; it does **not** free your memory.
+- Activation implementations live in `g_act_func` (`g_act_func_resolve`, `g_act_func_apply`); the neuron only dispatches through `@c page->af_call`.
 - For normal network code, prefer `g_layer` / `g_mlp`.

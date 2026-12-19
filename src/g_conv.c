@@ -14,7 +14,7 @@
 #include <stddef.h> // NULL
 #include <string.h> // memcpy
 
-#include "g_neuron.h" // g_activation_resolve
+#include "g_act_func.h"
 #include "g_random.h" // g_random_range
 
 // -----------------------------------------------------------------------------
@@ -182,7 +182,7 @@ static bool _no_alias(const float *const *ptrs, int n) {
 static void _apply_activation(g_conv_t *self) {
     const int n = f_tensor_len(&self->y);
 
-    g_activation_apply(self->af_call, self->af_args, self->z.ptr, self->y.ptr, self->dy_dz.ptr, n);
+    g_act_func_apply(self->af_call, self->af_args, self->z.ptr, self->y.ptr, self->dy_dz.ptr, n);
 }
 
 /**
@@ -254,7 +254,7 @@ static bool Create(struct g_conv_t *self) {
         if (rvalue) {
             self->out_h   = _out_dim(self->in_h, self->kh, self->ph, self->sh);
             self->out_w   = _out_dim(self->in_w, self->kw, self->pw, self->sw);
-            self->af_call = g_activation_resolve(self->af_type);
+            self->af_call = g_act_func_resolve(self->af_type);
 
             rvalue = (self->out_h > 0) && (self->out_w > 0) && (self->af_call != NULL);
         }
@@ -721,7 +721,7 @@ static bool Check(const struct g_conv_t *self) {
 
     if (rvalue) {
         rvalue = _af_is_supported(self->af_type);
-        rvalue = rvalue && (g_activation_resolve(self->af_type) != NULL);
+        rvalue = rvalue && (g_act_func_resolve(self->af_type) != NULL);
     }
 
     if (rvalue && ((self->af_type == LEAKY_RELU) || (self->af_type == ELU))) {

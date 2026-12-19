@@ -14,6 +14,7 @@
 #include <stdbool.h> // bool
 
 #include "g_page.h" // g_page_t
+#include "g_act_func.h" // g_act_func_resolve, g_act_func_apply
 
 // -----------------------------------------------------------------------------
 // SECTION: public types
@@ -74,34 +75,6 @@ typedef struct g_neurons_t {
  * @param[in,out] self  Neuron object to link. NULL is tolerated (no-op).
  */
 extern void g_neuron_vtable(g_neuron_t *self);
-
-/**
- * @brief Map an activation type to its elementwise implementation callback.
- *
- * @param[in] af_type  Activation type to resolve.
- * @return The activation callback for @p af_type, or NULL for UNKNOWN /
- *         out-of-range activation types (no silent fallback).
- */
-extern g_act_func_call_t g_activation_resolve(g_act_func_type_t af_type);
-
-/**
- * @brief Apply an activation callback to a flat output buffer.
- *
- * Elementwise helper for modules that keep their own flat z/y/dy_dz buffers
- * (for example convolution layers) and want the same activation math as
- * neurons without building a g_neuron_t. A temporary page view is built
- * internally, so callers never touch g_page_t internals.
- *
- * @param[in]     af_call  Resolved activation callback (non-NULL).
- * @param[in]     af_args  Activation arguments (LEAKY_RELU/ELU alpha).
- * @param[in]     z        Pre-activation buffer, @p n elements.
- * @param[in,out] y        Output buffer, @p n elements.
- * @param[in,out] dy_dz    Derivative buffer, @p n elements.
- * @param[in]     n        Number of elements (must be > 0).
- *
- * @note No-op if @p af_call is NULL or any buffer is NULL.
- */
-extern void g_activation_apply(g_act_func_call_t af_call, g_act_func_args_t af_args, float *z, float *y, float *dy_dz, int n);
 
 #endif // G_NEURON_H
 

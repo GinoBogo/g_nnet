@@ -16,6 +16,7 @@ add_executable(
     "test_g_mlp"
     "test_g_mlp.c"
     "../src/g_page.c"
+    "../src/g_act_func.c"
     "../src/g_neuron.c"
     "../src/g_layer.c"
     "../src/g_mlp.c"
@@ -35,6 +36,7 @@ add_executable(
     "test_g_cnn"
     "test_g_cnn.c"
     "../src/g_page.c"
+    "../src/g_act_func.c"
     "../src/g_neuron.c"
     "../src/g_layer.c"
     "../src/g_mlp.c"
@@ -63,6 +65,7 @@ add_executable(
     no_alloc_check
     "no_alloc_check.c"
     "../src/g_page.c"
+    "../src/g_act_func.c"
     "../src/g_neuron.c"
     "../src/g_layer.c"
     "../src/g_mlp.c"

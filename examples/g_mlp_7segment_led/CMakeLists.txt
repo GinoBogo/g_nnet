@@ -23,6 +23,7 @@ add_executable(
     "../data_reader.c"
     "../data_writer.c"
     "../../src/g_page.c"
+    "../../src/g_act_func.c"
     "../../src/g_neuron.c"
     "../../src/g_layer.c"
     "../../src/g_mlp.c"

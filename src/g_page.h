@@ -11,6 +11,8 @@
 #ifndef G_PAGE_H
 #define G_PAGE_H
 
+#include "g_act_func.h" // g_act_func_type_t, g_act_func_call_t, g_act_func_args_t
+
 // -----------------------------------------------------------------------------
 // SECTION: public types
 
@@ -44,36 +46,6 @@ typedef struct f_tensor_t {
     int    w;   ///< Number of columns.
 } f_tensor_t;
 
-/*
- * BNN  - Bayesian Neural Network
- * CNN  - Convolutional Neural Network
- * FFN  - Feed-Forward Network
- * GAN  - Generative Adversarial Network
- * LSTM - Long Short-Term Memory (networks)
- * RNN  - Recurrent Neural Network
- * SFFN - Shallow Feed-Forward Network
- * VAE  - Variational Autoencoder
- */
-
-/**
- * @brief Activation function identifier for a page/layer.
- */
-typedef enum g_act_func_type_t {
-    LINEAR,     ///< For input layer (inputs value retaining).
-    TANH,       ///< For hidden layers (SFFN, RNN, LSTM).
-    RELU,       ///< For hidden layers (Deep FFN, CNN).
-    LEAKY_RELU, ///< For hidden layers (Deep FFN, CNN).
-    PRELU,      ///< For hidden layers (Deep FFN, CNN).
-    SWISH,      ///< For hidden layers (Deep FFN, CNN).
-    ELU,        ///< For hidden layers (Deep FFN, CNN).
-    SOFTPLUS,   ///< For hidden layers (BNN, GAN, VAE).
-    GELU,       ///< For hidden layers (Deep FFN, Transformer).
-    HARD_SWISH, ///< For hidden layers (CNN, mobile models).
-    SIGMOID,    ///< For output layer (binary classification).
-    SOFTMAX,    ///< For output layer (multi-class classification).
-    UNKNOWN = -1
-} g_act_func_type_t;
-
 /**
  * @brief Loss function identifier selected on a network.
  */
@@ -83,26 +55,6 @@ typedef enum g_loss_type_t {
 } g_loss_type_t;
 
 struct g_page_t; // forward declaration
-
-/**
- * @brief Activation-function callback signature.
- *
- * Computes @c y and @c dy_dz for one neuron, in place, in the page buffers.
- * Implementations dispatch on the page's activation type; @p n_id must be a
- * valid neuron index within the page.
- *
- * @param[in] page  Page owning the @c z/@c y/@c dy_dz buffers.
- * @param[in] n_id  Neuron index within the page.
- */
-typedef void (*g_act_func_call_t)(struct g_page_t *page, int n_id);
-
-/**
- * @brief Activation-function argument buffer view.
- */
-typedef struct g_act_func_args_t {
-    float *ptr; ///< Activation parameters (for example alpha); may be NULL.
-    int    len; ///< Number of parameters in @c ptr.
-} g_act_func_args_t;
 
 /**
  * @brief Per-layer page holding the neuron buffers and training state.
