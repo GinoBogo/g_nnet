@@ -33,6 +33,7 @@ This layer has no trainable weights.
 - **Buffers**: `x`, `y`, `de_dy`, optional `de_dx`.
 - `argmax`: stores the winning input index for each output.
 - `Create(...)`: validates settings and computes output size.
+- `Check(...)`: validates settings and buffer views.
 - `Destroy(...)`: resets state.
 - `Step_Forward(...)`: runs max pooling.
 - `Step_Errors(...)`: sends gradients back to winning input positions.

@@ -58,7 +58,7 @@ Example: `in_c=1, out_c=2, kh=3, kw=3` means `w` has 18 values and `b` has 2 val
 - **Parameters**: `w`, `b`, optional `velocity`.
 - **Activation**: `af_type`, `af_args`, `af_call`.
 - **Training state**: `lr`, `mse`, `momentum`, `lr_base`, `lr_decay`, `lr_multiplier`.
-- **API**: `Create`, `Destroy`, `Init_Weights`, `Get_Weights`, `Set_Weights`, `Step_Forward`, `Step_Errors`, `Step_Adjust`, `Step_Backward`.
+- **API**: `Create`, `Destroy`, `Init_Weights`, `Get_Weights`, `Set_Weights`, `Check`, `Step_Forward`, `Step_Errors`, `Step_Adjust`, `Step_Backward`.
 
 ## Small example (simplified)
 ```c

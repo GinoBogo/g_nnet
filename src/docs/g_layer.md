@@ -31,6 +31,7 @@ Most users will use `g_mlp` instead. `g_mlp` manages several layers for you.
 - `page`: shared page used by this layer.
 - `neurons`: caller-owned neuron array view (`ptr`, `len`).
 - `Create(...)`: validates page/neuron setup and binds neurons to the page.
+- `Check(...)`: validates a page against every layer invariant.
 - `Destroy(...)`: resets layer/neuron state. It does **not** free caller memory.
 - `Init_Weights(...)`: sets starting weights.
 - `Get_Weights(...)` / `Set_Weights(...)`: copy or replace this layer's weights.

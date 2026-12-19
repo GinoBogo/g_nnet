@@ -36,6 +36,7 @@ Use `g_cnn` when you want one object to run the full CNN flow:
 - `dense`: embedded dense head (`g_mlp_t`).
 - `dense_resources`: caller-owned dense layers/neuron descriptors (set before `Create`).
 - `Create(...)`: validates wiring and creates the dense head.
+- `Check(...)`: validates stage wiring and dense head pages.
 - `Destroy(...)`: destroys the dense head and resets the runner. It does **not** free caller memory.
 - `Init_Weights(...)` / `Init_Weights_Seeded(...)`: initialize weights.
 - `Get_Weights(...)` / `Set_Weights(...)`: copy or replace all trainable weights (conv + dense).

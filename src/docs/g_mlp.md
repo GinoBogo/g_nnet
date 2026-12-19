@@ -39,6 +39,7 @@ This is the main module for classic fully connected models in this library.
 - `loss_type`: loss setting (`LOSS_MSE` or `LOSS_CROSS_ENTROPY` with SOFTMAX output).
 - `lr_decay`, `lr_multiplier`, `samples_trained`: learning-rate schedule state.
 - `Create(...)`: validates setup and creates layers.
+- `Check(...)`: validates a page array before network creation.
 - `Destroy(...)`: destroys layers and clears bound views. It does **not** free caller memory.
 - `Init_Weights(...)` / `Init_Weights_Seeded(...)`: set starting weights.
 - `Get_Weights(...)` / `Set_Weights(...)`: copy or replace all network weights.
