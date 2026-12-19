@@ -21,6 +21,7 @@ struct g_page_t; // forward declaration
  * FFN  - Feed-Forward Network
  * GAN  - Generative Adversarial Network
  * LSTM - Long Short-Term Memory (networks)
+ * MLP  - Multi-Layer Perceptron
  * RNN  - Recurrent Neural Network
  * SFFN - Shallow Feed-Forward Network
  * VAE  - Variational Autoencoder
@@ -31,14 +32,14 @@ struct g_page_t; // forward declaration
  */
 typedef enum g_act_func_type_t {
     LINEAR,     ///< For input layer (inputs value retaining).
-    TANH,       ///< For hidden layers (SFFN, RNN, LSTM).
-    RELU,       ///< For hidden layers (Deep FFN, CNN).
-    LEAKY_RELU, ///< For hidden layers (Deep FFN, CNN).
-    PRELU,      ///< For hidden layers (Deep FFN, CNN).
-    SWISH,      ///< For hidden layers (Deep FFN, CNN).
-    ELU,        ///< For hidden layers (Deep FFN, CNN).
+    TANH,       ///< For hidden layers (MLP, SFFN, RNN, LSTM).
+    RELU,       ///< For hidden layers (Deep FFN, MLP, CNN).
+    LEAKY_RELU, ///< For hidden layers (Deep FFN, MLP, CNN).
+    PRELU,      ///< For hidden layers (Deep FFN, MLP, CNN).
+    SWISH,      ///< For hidden layers (Deep FFN, MLP, CNN).
+    ELU,        ///< For hidden layers (Deep FFN, MLP, CNN).
     SOFTPLUS,   ///< For hidden layers (BNN, GAN, VAE).
-    GELU,       ///< For hidden layers (Deep FFN, Transformer).
+    GELU,       ///< For hidden layers (Deep FFN, MLP, Transformer).
     HARD_SWISH, ///< For hidden layers (CNN, mobile models).
     SIGMOID,    ///< For output layer (binary classification).
     SOFTMAX,    ///< For output layer (multi-class classification).
