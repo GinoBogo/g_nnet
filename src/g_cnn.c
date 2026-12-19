@@ -337,17 +337,16 @@ static bool _page_bytes_overlap(const void *ptr, size_t n_bytes, const g_page_t 
         return false;
     }
 
-    rvalue = _ranges_overlap(ptr, n_bytes, page->x.ptr, _float_bytes((size_t)page->x.len)) ||               //
-             _ranges_overlap(ptr, n_bytes, page->w.ptr, _float_bytes((size_t)page->w.row * page->w.col)) || //
-             _ranges_overlap(ptr, n_bytes, page->z.ptr, _float_bytes((size_t)page->z.len)) ||               //
-             _ranges_overlap(ptr, n_bytes, page->y.ptr, _float_bytes((size_t)page->y.len)) ||               //
-             _ranges_overlap(ptr, n_bytes, page->dy_dz.ptr, _float_bytes((size_t)page->dy_dz.len)) ||       //
-             _ranges_overlap(ptr, n_bytes, page->de_dy.ptr, _float_bytes((size_t)page->de_dy.len)) ||       //
-             _ranges_overlap(ptr,
-                             n_bytes,
-                             page->velocity.ptr,                                               //
-                             _float_bytes((size_t)page->velocity.row * page->velocity.col)) || //
-             _ranges_overlap(ptr, n_bytes, page->af_args.ptr, _float_bytes((size_t)page->af_args.len));
+    // clang-format off
+    rvalue = _ranges_overlap(ptr , n_bytes , page->x.ptr       , _float_bytes((size_t)page->x.len))                             ||
+             _ranges_overlap(ptr , n_bytes , page->w.ptr       , _float_bytes((size_t)page->w.row * page->w.col))               ||
+             _ranges_overlap(ptr , n_bytes , page->z.ptr       , _float_bytes((size_t)page->z.len))                             ||
+             _ranges_overlap(ptr , n_bytes , page->y.ptr       , _float_bytes((size_t)page->y.len))                             ||
+             _ranges_overlap(ptr , n_bytes , page->dy_dz.ptr   , _float_bytes((size_t)page->dy_dz.len))                         ||
+             _ranges_overlap(ptr , n_bytes , page->de_dy.ptr   , _float_bytes((size_t)page->de_dy.len))                         ||
+             _ranges_overlap(ptr , n_bytes , page->velocity.ptr, _float_bytes((size_t)page->velocity.row * page->velocity.col)) ||
+             _ranges_overlap(ptr , n_bytes , page->af_args.ptr , _float_bytes((size_t)page->af_args.len));
+    // clang-format on
 
     return rvalue;
 }
