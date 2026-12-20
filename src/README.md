@@ -215,6 +215,74 @@ debugging, and comparing experiments.
 Each module has a `.h` header describing its public API and a `.c` file with
 the implementation.
 
+## Module dependencies
+
+Internal header-level include dependencies (`A --> B` means `A` includes `B`).
+
+### `g_mlp` (dense network)
+
+```mermaid
+graph TD
+    g_mlp --> g_layer
+    g_layer --> g_neuron
+    g_neuron --> g_page
+    g_neuron --> g_act_func
+    g_page --> g_act_func
+```
+
+### `g_cnn` (CNN runner)
+
+```mermaid
+graph TD
+    g_cnn --> g_mlp
+    g_cnn --> g_conv
+    g_cnn --> g_pool
+    g_mlp --> g_layer
+    g_layer --> g_neuron
+    g_neuron --> g_page
+    g_neuron --> g_act_func
+    g_page --> g_act_func
+    g_conv --> g_page
+    g_pool --> g_page
+```
+
+> **Note:** `g_random` is standalone (no internal includes). It is used at implementation level by `g_mlp.c`, `g_layer.c`, and `g_conv.c` for weight initialization.
+
+### Top-level network parameters (LAYOUT & LEARNING)
+
+Key parameters that define network LAYOUT and LEARNING (green = common, orange = CNN-only).
+
+#### `g_mlp` (dense network)
+
+```mermaid
+graph TB
+    classDef common fill:#d9f2d9,stroke:#2d7a2d,color:#1a1a1a;
+    MLP["g_mlp<br/>(dense network)"]:::common
+    SIZE["[ LAYOUT ]<br/>network: layers = pages.len<br/>layer: inputs, neurons<br/>neuron: weights + bias"]:::common
+    LEARN["[ LEARNING ]<br/>network: loss_type, lr_decay, lr_multiplier<br/>layer: af_type, momentum, lr_base, lr_decay"]:::common
+    MLP --> SIZE
+    MLP --> LEARN
+```
+
+#### `g_cnn` (CNN runner)
+
+```mermaid
+graph TB
+    classDef common fill:#d9f2d9,stroke:#2d7a2d,color:#1a1a1a;
+    classDef cnnOnly fill:#ffe8cc,stroke:#cc7a00,color:#1a1a1a;
+    CNN["g_cnn<br/>(CNN runner)"]:::cnnOnly
+    CSIZE["[ LAYOUT ]<br/>network: stages_len<br/>conv: in/out ch, H×W, kernel, stride, pad<br/>pool: ch, H×W, kernel, stride"]:::cnnOnly
+    CLEARN["[ LEARNING ]<br/>conv: af_type, momentum, lr_base, lr_decay<br/>pool: none"]:::cnnOnly
+    DHEAD["g_mlp<br/>(dense head)"]:::common
+    DSIZE["[ LAYOUT ]<br/>network: layers = pages.len<br/>layer: inputs, neurons<br/>neuron: weights + bias"]:::common
+    DLEARN["[ LEARNING ]<br/>network: loss_type, lr_decay, lr_multiplier<br/>layer: af_type, momentum, lr_base, lr_decay"]:::common
+    CNN --> CSIZE
+    CNN --> CLEARN
+    CNN --> DHEAD
+    DHEAD --> DSIZE
+    DHEAD --> DLEARN
+```
+
 ## Pseudo-class docs
 
 Simple, beginner-friendly docs for each module:
