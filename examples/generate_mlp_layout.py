@@ -3,18 +3,19 @@
 # /// script
 # requires-python = ">=3.9"
 # dependencies = [
-#     "textual>=8.2,<9",
+#     "flet>=0.20",
 # ]
 # ///
 
 # @file generate_mlp_layout.py
 #
-# @date April, 2025
+# @date December, 2026
 # @author Gino Francesco Bogo
 
 from __future__ import annotations
 
 import argparse
+import asyncio
 import datetime
 import json
 import math
@@ -22,46 +23,18 @@ import os
 import shutil
 import subprocess
 import sys
-from typing import ClassVar
 
-# The interactive terminal UI is optional: it needs Textual (and Rich, which
-# comes with it). Install with `pip install -r requirements.txt`. Without it the
-# script still works through the command-line options and the text wizard.
 try:
-    from rich.syntax import Syntax
-    from rich.text import Text
-    from textual.app import App, ComposeResult
-    from textual.binding import Binding
-    from textual.containers import (
-        Horizontal,
-        ScrollableContainer,
-        Vertical,
-        VerticalScroll,
-    )
-    from textual.css.query import NoMatches
-    from textual.screen import ModalScreen
-    from textual.validation import Function
-    from textual.widgets import (
-        Button,
-        DirectoryTree,
-        Footer,
-        Header,
-        Input,
-        Label,
-        Select,
-        Static,
-        TabbedContent,
-        TabPane,
-    )
+    import flet as ft
 
-    TEXTUAL_AVAILABLE = True
+    FLET_AVAILABLE = True
 except ImportError:
-    TEXTUAL_AVAILABLE = False
+    FLET_AVAILABLE = False
 
 
-# -----------------------------------------------------------------------------
+# ------------------------------------------------------------------------------
 # Constants
-# -----------------------------------------------------------------------------
+# ------------------------------------------------------------------------------
 
 ACTIVATION_FUNCTIONS = [
     "LINEAR",
@@ -78,14 +51,11 @@ ACTIVATION_FUNCTIONS = [
     "SOFTMAX",
 ]
 
-# Activations that are good defaults for beginners.
 HIDDEN_DEFAULT = "LEAKY_RELU"
 CLASS_OUTPUT_DEFAULT = "SOFTMAX"
 REG_OUTPUT_DEFAULT = "LINEAR"
 
 AF_ARGS_INIT = {
-    # PRELU is intentionally absent: it needs one slope per neuron, so
-    # generate_data_arrays() builds its af_args array dynamically.
     "LINEAR": ("{0.0f}", 1),
     "TANH": ("{0.0f}", 1),
     "RELU": ("{0.0f}", 1),
@@ -99,35 +69,28 @@ AF_ARGS_INIT = {
     "SOFTMAX": ("{0.0f, 0.0f}", 2),
 }
 
-
 MLP_HEADER_NAME = "mlp_layout.h"
 MLP_SOURCE_NAME = "mlp_layout.c"
 
-# JSON file that stores / restores the network parameters.
 LAYOUT_FILE_TYPE = "mlp-layout"
 LAYOUT_FILE_VERSION = 1
 DEFAULT_LAYOUT_FILE = "mlp_layout.json"
 
-
-# Limits used by the interactive UI only (the command line is not restricted).
 MAX_HIDDEN_LAYERS = 16
 MAX_NEURONS = 10000
-
-# Soft size threshold for the generated static float arrays.
 LARGE_LAYOUT_WARN_BYTES = 8 * 1024 * 1024
 
+MONO = "DejaVu Sans Mono"
+NET_ROWS = 9
+NET_COL_W = 96
+NET_GAP_W = 56
+NET_ARROW = "─────▶"
+NET_SIZE = 14
+SRC_SIZE = 14
 
-NEXT_STEPS_C = [
-    "  1) g_mlp_t net; mlp_layout_configure(&net); mlp_layout_apply_training_defaults(&net);",
-    "  2) g_pages_t pages = mlp_layout_to_pages(); net.Create(&net, &pages);",
-    "  3) net.Init_Weights_Seeded(&net, 0.0f, 1234u);  /* repeatable start */",
-    "  4) Train with Step_Forward/Step_Errors/Step_Adjust/Step_Backward per sample.",
-    "  5) Destroy with net.Destroy(&net) when the model is no longer needed.",
-]
-
-# -----------------------------------------------------------------------------
+# ------------------------------------------------------------------------------
 # C templates
-# -----------------------------------------------------------------------------
+# ------------------------------------------------------------------------------
 
 HEADER_H = """
 // -----------------------------------------------------------------------------
@@ -198,7 +161,6 @@ void mlp_layout_apply_training_defaults(g_mlp_t *net);
 // End of File
 """
 
-
 HEADER_C = """
 // -----------------------------------------------------------------------------
 // @file mlp_layout.c
@@ -266,14 +228,13 @@ void mlp_layout_apply_training_defaults(g_mlp_t *net) {{
 // End of File
 """
 
-
-# -----------------------------------------------------------------------------
+# ------------------------------------------------------------------------------
 # Domain/model helpers
-# -----------------------------------------------------------------------------
+# ------------------------------------------------------------------------------
 
 
 def recommend_hidden_sizes(n_inputs, n_outputs, n_hidden):
-    """Beginner-friendly hidden layer sizes for the given input/output sizes."""
+    """Return suggested hidden-layer sizes for the given network shape."""
     hidden = []
     for i in range(n_hidden):
         if i == 0:
@@ -290,13 +251,14 @@ def recommend_hidden_sizes(n_inputs, n_outputs, n_hidden):
 
 
 def default_output_activation(task, n_outputs):
-    """Suggested output activation for a task and number of outputs."""
+    """Return the default output activation for the task and output count."""
     if task == "classification":
         return CLASS_OUTPUT_DEFAULT if n_outputs > 1 else "SIGMOID"
     return REG_OUTPUT_DEFAULT
 
 
 def recommend_loss(activations, task, explicit_loss=None):
+    """Return the recommended loss for the activations and task."""
     if explicit_loss:
         return explicit_loss
     if activations and activations[-1] == "SOFTMAX":
@@ -307,6 +269,7 @@ def recommend_loss(activations, task, explicit_loss=None):
 
 
 def validate_setup(layers, activations, learning_rates, momentums, loss_type):
+    """Validate layout parameters and return non-fatal warnings."""
     warnings = []
     if any(n < 1 for n in layers):
         raise ValueError("All layer sizes must be >= 1.")
@@ -344,26 +307,26 @@ def validate_setup(layers, activations, learning_rates, momentums, loss_type):
     return warnings
 
 
-# -----------------------------------------------------------------------------
-# Code generation and file output
-# -----------------------------------------------------------------------------
+# ------------------------------------------------------------------------------
+# Code generation
+# ------------------------------------------------------------------------------
 
 
 def generate_data_arrays(layers, activations, learning_rates, momentums):
+    """Generate C data-array declarations for the MLP layout."""
     n_layers = len(layers)
     lines = []
     for i in range(n_layers):
         lname = f"L{i:02d}"
         block = []
         if i == 0:
-            block.append(("float", f"{lname}_Y[{layers[i]}]", "= {0.0f};"))  # vector
+            block.append(("float", f"{lname}_Y[{layers[i]}]", "= {0.0f};"))
             lines.append(f"// layer {i}: input layer")
         else:
             act = activations[i - 1]
             lr = learning_rates[i - 1]
             mom = momentums[i - 1]
             if act == "PRELU":
-                # PRELU needs one slope per neuron in this layer
                 af_args_len = layers[i]
                 af_args_init = "{" + ", ".join(["0.01f"] * af_args_len) + "}"
             else:
@@ -373,24 +336,19 @@ def generate_data_arrays(layers, activations, learning_rates, momentums):
             )
             block.append(
                 ("float", f"{lname}_W[{layers[i]}][{layers[i - 1] + 1}]", "= {{0.0f}};")
-            )  # matrix
+            )
             block.extend(
                 [
-                    ("float", f"{lname}_Z[{layers[i]}]", "= {0.0f};"),  # vector
-                    ("float", f"{lname}_Y[{layers[i]}]", "= {0.0f};"),  # vector
-                    ("float", f"{lname}_dY_dZ[{layers[i]}]", "= {0.0f};"),  # vector
-                    ("float", f"{lname}_dE_dY[{layers[i]}]", "= {0.0f};"),  # vector
+                    ("float", f"{lname}_Z[{layers[i]}]", "= {0.0f};"),
+                    ("float", f"{lname}_Y[{layers[i]}]", "= {0.0f};"),
+                    ("float", f"{lname}_dY_dZ[{layers[i]}]", "= {0.0f};"),
+                    ("float", f"{lname}_dE_dY[{layers[i]}]", "= {0.0f};"),
                     ("float", f"{lname}_LR", f"= {lr}f;"),
                     ("float", f"{lname}_MOMENTUM", f"= {mom}f;"),
                     ("g_act_func_type_t", f"{lname}_AF_TYPE", f"= {act};"),
-                    (
-                        "float",
-                        f"{lname}_AF_ARGS[{af_args_len}]",
-                        f"= {af_args_init};",
-                    ),  # vector
+                    ("float", f"{lname}_AF_ARGS[{af_args_len}]", f"= {af_args_init};"),
                 ]
             )
-            # caller-owned neurons and momentum buffer (same shape as W)
             block.append(("g_neuron_t", f"{lname}_NEURONS[{layers[i]}]", "= {0};"))
             block.append(
                 (
@@ -399,31 +357,27 @@ def generate_data_arrays(layers, activations, learning_rates, momentums):
                     "= {{0.0f}};",
                 )
             )
-        # Alignment
         max_type = max(len(t) for t, n, v in block)
         max_name = max(len(n) for t, n, v in block)
         for t, n, v in block:
             lines.append(f"{t.ljust(max_type)} {n.ljust(max_name)} {v}")
-        lines.append("")  # Blank line between layers
-    # Caller-owned MLP resources (layers + neuron descriptors)
+        lines.append("")
     lines.append("// Caller-owned MLP resources (bound before Create)")
     lines.append(f"g_layer_t mlp_layers[{n_layers - 1}] = {{0}};")
     lines.append(f"g_neurons_t mlp_neurons[{n_layers - 1}] = {{0}};")
     lines.append("")
-
-    # Target output (for last layer)
     lines.append(f"// layer {n_layers - 1}: actual outputs (Y target)")
     lines.append(f"float OUT_YT[{layers[-1]}] = {{0.0f}};\n")
     return "\n".join(lines)
 
 
 def generate_linking_body(layers):
+    """Generate C code that fills each page/layer binding."""
     n_layers = len(layers)
     lines = []
-    for i in range(1, n_layers):  # Only hidden and output layers
+    for i in range(1, n_layers):
         lname = f"L{i:02d}"
-        idx = i - 1  # page[0] = first hidden, page[n_pages-1] = output
-        # Determine the input vector for this layer
+        idx = i - 1
         if i == 1:
             x_name = "L00_Y"
             x_len = "SIZEOF(L00_Y)"
@@ -464,6 +418,7 @@ def generate_linking_body(layers):
 
 
 def generate_neuron_init(layers):
+    """Generate C code that binds neuron arrays to resources."""
     n_layers = len(layers)
     lines = []
     for i in range(1, n_layers):
@@ -484,7 +439,7 @@ def render_files(
     lr_multiplier=1.0,
     date=None,
 ):
-    """Return (header_text, source_text) for mlp_layout.h and mlp_layout.c."""
+    """Render the generated mlp_layout.h and mlp_layout.c contents."""
     n_pages = len(layers) - 1
     if date is None:
         date = datetime.datetime.now().strftime("%B, %Y")
@@ -513,7 +468,7 @@ _clang_format_available = None
 
 
 def clang_format_available():
-    """Return True if clang-format is on PATH (probed once per process)."""
+    """Return True when clang-format is available on PATH."""
     global _clang_format_available
     if _clang_format_available is None:
         _clang_format_available = shutil.which("clang-format") is not None
@@ -521,7 +476,7 @@ def clang_format_available():
 
 
 def clang_format(path):
-    """Format a file in place with clang-format. Returns False if unavailable."""
+    """Format a file in place with clang-format when available."""
     if not clang_format_available():
         return False
     try:
@@ -532,7 +487,7 @@ def clang_format(path):
 
 
 def clang_format_text(text, filename):
-    """Return clang-formatted C text, or the original text when unavailable."""
+    """Format C source text with clang-format, or return it unchanged."""
     if not clang_format_available():
         return text
     try:
@@ -549,7 +504,7 @@ def clang_format_text(text, filename):
 
 
 def write_outputs(output_dir, header, source, overwrite=False):
-    """Write mlp_layout.h/.c into output_dir. Returns the status lines to show."""
+    """Write generated header/source files and return status messages."""
     messages = []
     for filename, text, kind in (
         (MLP_HEADER_NAME, header, "Header"),
@@ -574,32 +529,13 @@ def write_outputs(output_dir, header, source, overwrite=False):
     return messages
 
 
-# -----------------------------------------------------------------------------
+# ------------------------------------------------------------------------------
 # Layout files (JSON)
-# -----------------------------------------------------------------------------
-#
-# Example of a file written by --save / the Save button:
-#
-# {
-#   "type": "mlp-layout",
-#   "version": 1,
-#   "task": "classification",
-#   "loss": "auto",
-#   "lr_decay": 1.0,
-#   "lr_multiplier": 1.0,
-#   "layers": [4, 8, 3],
-#   "activations": ["LEAKY_RELU", "SOFTMAX"],
-#   "learning_rates": [0.01, 0.01],
-#   "momentums": [0.0, 0.0]
-# }
-#
-# Only "layers" is required. "activations", "learning_rates" and "momentums"
-# have one entry per hidden/output layer (so one fewer than "layers").
-# "loss" is "auto" (inferred), "LOSS_MSE" or "LOSS_CROSS_ENTROPY".
+# ------------------------------------------------------------------------------
 
 
 def _json_int(value):
-    """Whole number from a JSON value (8 or 8.0), else None."""
+    """Parse a JSON value as an integer, or return None."""
     if isinstance(value, bool):
         return None
     if isinstance(value, int):
@@ -610,7 +546,7 @@ def _json_int(value):
 
 
 def _json_float(value):
-    """Finite number from a JSON value, else None."""
+    """Parse a JSON value as a finite float, or return None."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
     try:
@@ -621,7 +557,7 @@ def _json_float(value):
 
 
 def _check_header(data):
-    """Check the "type" and "version" keys shared by every layout file."""
+    """Validate the layout JSON file type and version."""
     if not isinstance(data, dict):
         raise TypeError("the file must contain a JSON object.")
     kind = data.get("type")
@@ -635,7 +571,7 @@ def _check_header(data):
 
 
 def _read_training_keys(data, keys):
-    """Read the optional global training numbers, each with its own rule."""
+    """Read and validate numeric training keys from layout JSON."""
     values = {}
     for key, default, valid, rule in keys:
         value = _json_float(data.get(key, default))
@@ -646,7 +582,7 @@ def _read_training_keys(data, keys):
 
 
 def layout_to_text(data):
-    """Pretty JSON: one line per setting and one line per layer or stage."""
+    """Serialize a layout dictionary as formatted JSON text."""
     lines = ["{"]
     items = list(data.items())
     for n, (key, value) in enumerate(items):
@@ -664,7 +600,7 @@ def layout_to_text(data):
 
 
 def load_layout_file(path):
-    """Read and validate a layout file. Raises ValueError with a clear message."""
+    """Load and validate a layout JSON file from disk."""
     try:
         with open(path, encoding="utf-8") as f:
             data = json.load(f)
@@ -678,13 +614,13 @@ def load_layout_file(path):
 
 
 def save_layout_file(path, data):
-    """Write a layout dict (see layout_to_dict) as JSON. Raises OSError."""
+    """Write a layout dictionary to a JSON file."""
     with open(path, "w", encoding="utf-8") as f:
         f.write(layout_to_text(data))
 
 
 def _json_numbers(data, key, count, default, valid, rule):
-    """One number per hidden/output layer, or `count` copies of the default."""
+    """Read a fixed-length numeric list from layout JSON."""
     raw = data.get(key)
     if raw is None:
         return [default] * count
@@ -702,11 +638,7 @@ def _json_numbers(data, key, count, default, valid, rule):
 
 
 def layout_from_dict(data):
-    """Validate decoded JSON and return normalized network parameters.
-
-    Raises ValueError with a readable message. Only field-level checks happen
-    here; validate_setup() still runs before anything is generated.
-    """
+    """Validate and normalize a layout dictionary."""
     _check_header(data)
 
     task = data.get("task", "classification")
@@ -772,7 +704,7 @@ def layout_from_dict(data):
     )
     return {
         "task": task,
-        "loss": loss,  # None = let the script choose
+        "loss": loss,
         "lr_decay": training["lr_decay"],
         "lr_multiplier": training["lr_multiplier"],
         "layers": layers,
@@ -792,7 +724,7 @@ def layout_to_dict(
     lr_decay=1.0,
     lr_multiplier=1.0,
 ):
-    """Network parameters as a JSON-ready dict (inverse of layout_from_dict)."""
+    """Build a layout dictionary from layout parameters."""
     return {
         "type": LAYOUT_FILE_TYPE,
         "version": LAYOUT_FILE_VERSION,
@@ -807,12 +739,13 @@ def layout_to_dict(
     }
 
 
-# -----------------------------------------------------------------------------
-# CLI wizard (text prompts)
-# -----------------------------------------------------------------------------
+# ------------------------------------------------------------------------------
+# CLI wizard (text prompts) - unchanged
+# ------------------------------------------------------------------------------
 
 
 def _ask_int(prompt, min_value=1, default=None):
+    """Prompt for an integer value with optional minimum/default."""
     while True:
         suffix = f" [{default}]" if default is not None else ""
         raw = input(f"{prompt}{suffix}: ").strip()
@@ -830,6 +763,7 @@ def _ask_int(prompt, min_value=1, default=None):
 
 
 def _ask_float(prompt, default, min_value=None, max_exclusive=None, min_exclusive=None):
+    """Prompt for a float value with optional bounds/default."""
     while True:
         raw = input(f"{prompt} [{default}]: ").strip()
         if not raw:
@@ -856,6 +790,7 @@ def _ask_float(prompt, default, min_value=None, max_exclusive=None, min_exclusiv
 
 
 def _ask_choice(prompt, choices, default):
+    """Prompt until the user selects one of the allowed choices."""
     choices_str = "/".join(choices)
     while True:
         raw = input(f"{prompt} ({choices_str}) [{default}]: ").strip().lower()
@@ -867,6 +802,7 @@ def _ask_choice(prompt, choices, default):
 
 
 def _ask_activation(prompt, default, choices, show_available=True, sort_choices=True):
+    """Prompt for a valid activation function name."""
     choice_list = sorted(choices) if sort_choices else list(choices)
     default = default.upper()
     if show_available:
@@ -881,6 +817,7 @@ def _ask_activation(prompt, default, choices, show_available=True, sort_choices=
 
 
 def prompt_easy(task_hint="classification"):
+    """Run the beginner-friendly interactive layout wizard."""
     print("\nEasy setup (recommended for beginners)")
     print("Answer a few questions and I will propose a suitable MLP layout.\n")
     task = _ask_choice(
@@ -894,7 +831,6 @@ def prompt_easy(task_hint="classification"):
     n_hidden = _ask_int("How many hidden layers?", min_value=0, default=1)
 
     hidden = recommend_hidden_sizes(n_inputs, n_outputs, n_hidden)
-
     layers = [n_inputs] + hidden + [n_outputs]
 
     print(
@@ -912,7 +848,6 @@ def prompt_easy(task_hint="classification"):
                 sort_choices=False,
             )
         )
-
     output_default = default_output_activation(task, n_outputs)
     activations.append(
         _ask_activation(
@@ -923,7 +858,6 @@ def prompt_easy(task_hint="classification"):
             sort_choices=False,
         )
     )
-
     learning_rates = [0.01 for _ in activations]
     momentums = [0.0 for _ in activations]
 
@@ -949,6 +883,7 @@ def prompt_easy(task_hint="classification"):
 
 
 def prompt_layers():
+    """Prompt for the full layer size list."""
     n_layers = _ask_int(
         "How many layers total (including input and output)?", min_value=2
     )
@@ -965,6 +900,7 @@ def prompt_layers():
 
 
 def prompt_activations(n_hidden_output, task="classification"):
+    """Prompt for activations of hidden and output layers."""
     print("\nAvailable activation functions:")
     for idx, name in enumerate(ACTIVATION_FUNCTIONS):
         print(f"  {idx}: {name}")
@@ -999,6 +935,7 @@ def prompt_activations(n_hidden_output, task="classification"):
 
 
 def prompt_learning_rates(n_hidden_output):
+    """Prompt for per-layer learning rates."""
     learning_rates = []
     for i in range(n_hidden_output):
         learning_rates.append(
@@ -1008,6 +945,7 @@ def prompt_learning_rates(n_hidden_output):
 
 
 def prompt_momentums(n_hidden_output):
+    """Prompt for per-layer momentum values."""
     momentums = []
     print("Momentum helps smooth learning (0 = off, common 0.8-0.9).")
     for i in range(n_hidden_output):
@@ -1022,12 +960,13 @@ def prompt_momentums(n_hidden_output):
     return momentums
 
 
-# -----------------------------------------------------------------------------
-# TUI helpers
-# -----------------------------------------------------------------------------
+# ------------------------------------------------------------------------------
+# Shared UI helpers
+# ------------------------------------------------------------------------------
 
 
 def _to_int(text):
+    """Parse text as an integer, or return None."""
     try:
         return int(str(text).strip())
     except ValueError:
@@ -1035,6 +974,7 @@ def _to_int(text):
 
 
 def _coerce_float(value):
+    """Coerce a value to a finite float, or return None."""
     try:
         result = float(value)
     except (TypeError, ValueError):
@@ -1043,36 +983,22 @@ def _coerce_float(value):
 
 
 def _to_float(text):
+    """Parse text as a finite float, or return None."""
     return _coerce_float(text)
 
 
-def _valid_neurons(text):
-    n = _to_int(text)
-    return n is not None and 1 <= n <= MAX_NEURONS
-
-
-def _valid_hidden_count(text):
-    n = _to_int(text)
-    return n is not None and 0 <= n <= MAX_HIDDEN_LAYERS
-
-
-def _valid_rate(text):
-    v = _to_float(text)
-    return v is not None and v >= 0
-
-
-def _valid_momentum(text):
-    v = _to_float(text)
-    return v is not None and 0 <= v < 1
-
-
-def _valid_positive(text):
-    v = _to_float(text)
-    return v is not None and v > 0
+def estimate_float_bytes(layers):
+    """Estimate static float storage used by the layout."""
+    total = layers[0] + layers[-1]
+    for i in range(1, len(layers)):
+        n, prev = layers[i], layers[i - 1]
+        total += 2 * n * (prev + 1)
+        total += 4 * n
+    return total * 4
 
 
 def check_ui_limits(data):
-    """Raise ValueError if a loaded layout does not fit the interactive UI."""
+    """Reject layouts that exceed interactive UI limits."""
     hidden = len(data["layers"]) - 2
     if hidden > MAX_HIDDEN_LAYERS:
         raise ValueError(
@@ -1081,27 +1007,17 @@ def check_ui_limits(data):
         )
 
 
-def estimate_float_bytes(layers):
-    """Rough size of the float arrays the generated code declares."""
-    total = layers[0] + layers[-1]  # input vector + OUT_YT
-    for i in range(1, len(layers)):
-        n, prev = layers[i], layers[i - 1]
-        total += 2 * n * (prev + 1)  # weights + momentum buffer
-        total += 4 * n  # Z, Y, dY/dZ, dE/dY
-    return total * 4
-
-
-NET_ROWS = 9  # dot rows in the network drawing
-NET_COL = 13  # character width of one layer column
-NET_ARROW = "───▶"  # layer-to-layer flow marker (fully connected)
-
-
-def render_network(layers, activations):
-    """Draw layers as dot columns joined by flow arrows (fully connected)."""
+def render_network_flet(layers, activations):
+    """Build Flet controls for the network visualization."""
     last = len(layers) - 1
 
-    def color(j):
-        return "green" if j == 0 else ("magenta" if j == last else "cyan")
+    def color_for(j):
+        """Return the display color for a layer index."""
+        if j == 0:
+            return ft.Colors.GREEN_400
+        if j == last:
+            return ft.Colors.PURPLE_300
+        return ft.Colors.CYAN_400
 
     columns = []
     for n in layers:
@@ -1111,396 +1027,247 @@ def render_network(layers, activations):
             half = (NET_ROWS - 1) // 2
             cells = ["●"] * half + ["⋮"] + ["●"] * half
         pad = NET_ROWS - len(cells)
-        columns.append([" "] * (pad // 2) + cells + [" "] * (pad - pad // 2))
+        columns.append([""] * (pad // 2) + cells + [""] * (pad - pad // 2))
 
-    mid = NET_COL // 2
-    trailing = NET_COL - mid - 1
     arrow_row = NET_ROWS // 2
-    arrow_split = len(NET_ARROW) // 2
-    arrow_left = NET_ARROW[:arrow_split]
-    arrow_right = NET_ARROW[arrow_split:]
-    text = Text()
-    for r in range(NET_ROWS):
-        for j, column in enumerate(columns):
-            if j > 0 and r == arrow_row:
-                text.append(arrow_right + " " * (mid - len(arrow_right)), style="dim")
-            else:
-                text.append(" " * mid)
-            text.append(column[r], style=f"bold {color(j)}")
-            if j < last and r == arrow_row:
-                text.append(
-                    " " * (trailing - len(arrow_left)) + arrow_left,
-                    style="dim",
-                )
-            else:
-                text.append(" " * trailing)
-        text.append("\n")
 
-    text.append("\n")
+    def cell(content, width, color=None, bold=False, size=NET_SIZE):
+        """Build a fixed-width text cell for the network diagram."""
+        return ft.Container(
+            width=width,
+            alignment=ft.Alignment.CENTER,
+            content=ft.Text(
+                content,
+                color=color or ft.Colors.WHITE,
+                weight=ft.FontWeight.BOLD if bold else ft.FontWeight.NORMAL,
+                font_family=MONO,
+                size=size,
+                text_align=ft.TextAlign.CENTER,
+                no_wrap=True,
+            )
+            if content
+            else ft.Text("", size=size),
+        )
+
+    rows = []
+    for r in range(NET_ROWS):
+        row_controls = []
+        for j, column in enumerate(columns):
+            row_controls.append(
+                cell(column[r], NET_COL_W, color=color_for(j), bold=True)
+            )
+            if j < last:
+                arrow = NET_ARROW if r == arrow_row else ""
+                row_controls.append(cell(arrow, NET_GAP_W, color=ft.Colors.GREY_500))
+        rows.append(
+            ft.Row(row_controls, spacing=0, alignment=ft.MainAxisAlignment.START)
+        )
+
+    # Numbers row
+    num_controls = []
     for j, n in enumerate(layers):
-        text.append(str(n).center(NET_COL), style=f"bold {color(j)}")
-    text.append("\n")
+        num_controls.append(cell(str(n), NET_COL_W, color=color_for(j), bold=True))
+        if j < last:
+            num_controls.append(cell("", NET_GAP_W))
+    rows.append(ft.Row(num_controls, spacing=0, alignment=ft.MainAxisAlignment.START))
+
+    # Labels row
+    label_controls = []
     for j in range(len(layers)):
         name = "input" if j == 0 else ("output" if j == last else f"hidden {j}")
-        text.append(name.center(NET_COL), style="dim")
-    text.append("\n")
+        label_controls.append(cell(name, NET_COL_W, color=ft.Colors.GREY_500, size=12))
+        if j < last:
+            label_controls.append(cell("", NET_GAP_W))
+    rows.append(ft.Row(label_controls, spacing=0, alignment=ft.MainAxisAlignment.START))
+
+    # Activations row
+    act_controls = []
     for j in range(len(layers)):
-        text.append(("" if j == 0 else activations[j - 1]).center(NET_COL))
-    return text
+        act = "" if j == 0 else activations[j - 1]
+        act_controls.append(cell(act, NET_COL_W, color=ft.Colors.GREY_300, size=12))
+        if j < last:
+            act_controls.append(cell("", NET_GAP_W))
+    rows.append(ft.Row(act_controls, spacing=0, alignment=ft.MainAxisAlignment.START))
+
+    return ft.Column(rows, spacing=2, tight=True)
 
 
-# -----------------------------------------------------------------------------
-# Textual UI (optional)
-# -----------------------------------------------------------------------------
+def highlight_c_code(code):
+    """Return Flet TextSpans for simple C syntax highlighting."""
+    import re
 
-if TEXTUAL_AVAILABLE:
+    colors = {
+        "keyword": "#96CBFE",
+        "type": "#FFFFB6",
+        "number": "#FF73FD",
+        "string": "#A8FF60",
+        "comment": "#7C7C7C",
+        "preproc": "#C6C5FE",
+        "func": "#FFD2A7",
+        "text": "#F6F3E8",
+    }
+    keywords = {
+        "if",
+        "else",
+        "for",
+        "while",
+        "do",
+        "return",
+        "switch",
+        "case",
+        "break",
+        "continue",
+        "default",
+        "goto",
+        "sizeof",
+        "typedef",
+        "struct",
+        "enum",
+        "union",
+        "const",
+        "static",
+        "extern",
+        "void",
+        "unsigned",
+        "signed",
+    }
+    types = {
+        "int",
+        "float",
+        "double",
+        "char",
+        "long",
+        "short",
+        "size_t",
+        "g_mlp_t",
+        "g_pages_t",
+        "g_page_t",
+        "g_layer_t",
+        "g_neurons_t",
+        "g_neuron_t",
+        "g_act_func_type_t",
+    }
 
-    class BrowseDirScreen(ModalScreen):
-        """Pick an output directory."""
+    token_re = re.compile(
+        r"(?P<comment>//[^\n]*|/\*.*?\*/)"
+        r"|(?P<preproc>^\s*#\s*\w+)"
+        r'|(?P<string>"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\')'
+        r"|(?P<number>\b\d+(?:\.\d+)?(?:f|u)?\b)"
+        r"|(?P<ident>\b[A-Za-z_]\w*\b)"
+        r"|(?P<space>\s+)"
+        r"|(?P<other>.)",
+        re.MULTILINE | re.DOTALL,
+    )
 
-        BINDINGS: ClassVar[list[Binding]] = [Binding("escape", "cancel", "Cancel")]
-
-        DEFAULT_CSS = """
-        BrowseDirScreen { align: center middle; }
-        #browse-dialog {
-            width: 96; max-width: 95%; height: 80%;
-            padding: 1 2; border: round $primary; background: $surface;
-        }
-        #browse-title { text-style: bold; margin-bottom: 1; }
-        #browse-path { color: $text-muted; margin-bottom: 1; }
-        #dir-tree { height: 1fr; border: solid $primary-muted; }
-        #browse-buttons { height: auto; margin-top: 1; align-horizontal: right; }
-        #browse-buttons Button { margin-left: 2; }
-        """
-
-        def __init__(self, start_dir: str):
-            super().__init__()
-            start = os.path.abspath(os.path.expanduser(start_dir or "."))
-            self.selected_dir = start if os.path.isdir(start) else os.getcwd()
-
-        def compose(self) -> ComposeResult:
-            with Vertical(id="browse-dialog"):
-                yield Label("Choose output directory", id="browse-title")
-                yield Static(self.selected_dir, id="browse-path")
-                yield DirectoryTree("/", id="dir-tree")
-                with Horizontal(id="browse-buttons"):
-                    yield Button("Select", id="select", variant="primary")
-                    yield Button("Cancel", id="cancel")
-
-        def on_directory_tree_directory_selected(
-            self, event: DirectoryTree.DirectorySelected
-        ) -> None:
-            self.selected_dir = str(event.path)
-            self.query_one("#browse-path", Static).update(self.selected_dir)
-
-        def on_button_pressed(self, event: Button.Pressed) -> None:
-            event.stop()
-            if event.button.id == "select":
-                self.dismiss(self.selected_dir)
+    spans = []
+    for m in token_re.finditer(code):
+        kind = m.lastgroup
+        text = m.group()
+        color = colors["text"]
+        if kind == "comment":
+            color = colors["comment"]
+        elif kind == "preproc":
+            color = colors["preproc"]
+        elif kind == "string":
+            color = colors["string"]
+        elif kind == "number":
+            color = colors["number"]
+        elif kind == "ident":
+            if text in keywords:
+                color = colors["keyword"]
+            elif text in types:
+                color = colors["type"]
+            elif re.match(r"^[A-Z_][A-Z0-9_]{2,}$", text):
+                color = colors["preproc"]
             else:
-                self.dismiss(None)
+                # function call heuristic
+                rest = code[m.end() : m.end() + 1]
+                if rest == "(":
+                    color = colors["func"]
+        spans.append(
+            ft.TextSpan(
+                text,
+                style=ft.TextStyle(color=color, font_family=MONO, size=SRC_SIZE),
+            )
+        )
+    return spans
 
-        def action_cancel(self) -> None:
-            self.dismiss(None)
 
-    class JsonFilterTree(DirectoryTree):
-        """Directory tree that lists folders and .json files only."""
+# ------------------------------------------------------------------------------
+# Flet UI
+# ------------------------------------------------------------------------------
 
-        def filter_paths(self, paths):
-            kept = []
-            for path in paths:
-                try:
-                    if path.is_dir() or path.suffix.lower() == ".json":
-                        kept.append(path)
-                except OSError:
-                    pass
-            return kept
+if FLET_AVAILABLE:
 
-    class FilePickerScreen(ModalScreen):
-        """Pick a layout file to open, or the file name to save to."""
-
-        BINDINGS: ClassVar[list[Binding]] = [Binding("escape", "cancel", "Cancel")]
-
-        DEFAULT_CSS = """
-        FilePickerScreen { align: center middle; }
-        #file-dialog {
-            width: 96; max-width: 95%; height: 80%;
-            padding: 1 2; border: round $primary; background: $surface;
-        }
-        #file-title { text-style: bold; margin-bottom: 1; }
-        #file-path-row { height: auto; }
-        #file-path-row Label { width: auto; padding: 1 1 0 0; color: $text-muted; }
-        #file-path { width: 1fr; }
-        #file-up { margin-left: 1; min-width: 8; }
-        #file-tree { height: 1fr; border: solid $primary-muted; margin-top: 1; }
-        #file-error { height: auto; color: $error; margin-top: 1; }
-        #file-buttons { height: auto; margin-top: 1; align-horizontal: right; }
-        #file-buttons Button { margin-left: 2; }
-        """
-
-        def __init__(self, mode, directory, filename=""):
-            super().__init__()
-            self.mode = mode  # "open" or "save"
-            start = os.path.abspath(os.path.expanduser(directory or "."))
-            self.root_dir = start if os.path.isdir(start) else os.getcwd()
-            self.filename = filename
-
-        def compose(self) -> ComposeResult:
-            verb = "Open" if self.mode == "open" else "Save"
-            first = os.path.join(self.root_dir, self.filename)
-            with Vertical(id="file-dialog"):
-                yield Label(f"{verb} layout (JSON file)", id="file-title")
-                with Horizontal(id="file-path-row"):
-                    yield Label("File")
-                    yield Input(first, id="file-path")
-                    yield Button("Up", id="file-up", tooltip="Go to the parent folder")
-                yield JsonFilterTree(self.root_dir, id="file-tree")
-                yield Static("", id="file-error")
-                with Horizontal(id="file-buttons"):
-                    yield Button(verb, id="file-ok", variant="primary")
-                    yield Button("Cancel", id="file-cancel")
-
-        def on_mount(self) -> None:
-            target = "#file-tree" if self.mode == "open" else "#file-path"
-            self.query_one(target).focus()
-
-        def _error(self, message):
-            self.query_one("#file-error", Static).update(Text(message))
-
-        def _fill_path(self, directory):
-            """Put `directory` (plus the current file name when saving) in the box."""
-            box = self.query_one("#file-path", Input)
-            if self.mode == "save":
-                current = box.value.strip()
-                name = os.path.basename(current)
-                if not name or os.path.isdir(os.path.expanduser(current)):
-                    name = self.filename or "layout.json"
-                box.value = os.path.join(directory, name)
-            else:
-                box.value = os.path.join(directory, "")
-
-        def _show_dir(self, directory):
-            """Re-root the tree at `directory`."""
-            self.root_dir = os.path.abspath(directory)
-            self.query_one("#file-tree", JsonFilterTree).path = self.root_dir
-            self._fill_path(self.root_dir)
-
-        def _confirm(self):
-            raw = self.query_one("#file-path", Input).value.strip()
-            if not raw:
-                self._error("Type or pick a file name first.")
-                return
-            path = os.path.abspath(os.path.expanduser(raw))
-            if os.path.isdir(path):
-                self._show_dir(path)  # a folder: go into it
-                return
-            if self.mode == "open":
-                if not os.path.isfile(path):
-                    self._error(f"File not found: {path}")
-                    return
-            else:
-                if not path.lower().endswith(".json"):
-                    path += ".json"
-                parent = os.path.dirname(path)
-                if os.path.exists(parent) and not os.path.isdir(parent):
-                    self._error(f"Not a folder: {parent}")
-                    return
-            self.dismiss(path)
-
-        def on_directory_tree_file_selected(self, event) -> None:
-            event.stop()
-            self.query_one("#file-path", Input).value = str(event.path)
-            # Keyboard flow: Enter on a file, then Enter again to confirm
-            # (or edit the name first when saving).
-            self.query_one("#file-ok" if self.mode == "open" else "#file-path").focus()
-
-        def on_directory_tree_directory_selected(self, event) -> None:
-            event.stop()
-            self._fill_path(str(event.path))
-
-        def on_input_changed(self, event) -> None:
-            event.stop()  # keep the main form from reacting to this box
-            self._error("")
-
-        def on_input_submitted(self, event) -> None:
-            event.stop()
-            self._confirm()
-
-        def on_button_pressed(self, event) -> None:
-            event.stop()
-            if event.button.id == "file-ok":
-                self._confirm()
-            elif event.button.id == "file-up":
-                self._show_dir(os.path.dirname(self.root_dir))
-            else:
-                self.dismiss(None)
-
-        def action_cancel(self) -> None:
-            self.dismiss(None)
-
-    class ResultScreen(ModalScreen):
-        """Confirmation shown after the files have been written."""
-
-        BINDINGS: ClassVar[list[Binding]] = [Binding("escape", "close", "Close")]
-
-        DEFAULT_CSS = """
-        ResultScreen { align: center middle; }
-        #dialog {
-            width: 96; max-width: 95%; height: auto;
-            padding: 1 2; border: round $success; background: $surface;
-        }
-        #dialog-title { text-style: bold; color: $success; margin-bottom: 1; }
-        #dialog-buttons { height: auto; margin-top: 1; align-horizontal: right; }
-        #dialog-buttons Button { margin-left: 2; }
-        """
-
-        def __init__(self, report_lines):
-            super().__init__()
-            self.report_lines = report_lines
-
-        def compose(self) -> ComposeResult:
-            with Vertical(id="dialog"):
-                yield Label("Files generated", id="dialog-title")
-                yield Static(Text("\n".join(self.report_lines)))
-                with Horizontal(id="dialog-buttons"):
-                    yield Button("Keep editing", id="keep", variant="primary")
-                    yield Button("Quit", id="quit")
-
-        def on_button_pressed(self, event):
-            event.stop()
-            self.dismiss(event.button.id == "quit")
-
-        def action_close(self):
-            self.dismiss(False)
-
-    class ConfirmOverwriteScreen(ModalScreen):
-        """Ask before replacing existing generated files."""
-
-        BINDINGS: ClassVar[list[Binding]] = [Binding("escape", "cancel", "Cancel")]
-
-        DEFAULT_CSS = """
-        ConfirmOverwriteScreen { align: center middle; }
-        #confirm-dialog {
-            width: 72; max-width: 95%; height: auto;
-            padding: 1 2; border: round $warning; background: $surface;
-        }
-        #confirm-title { text-style: bold; color: $warning; margin-bottom: 1; }
-        #confirm-buttons { height: auto; margin-top: 1; align-horizontal: right; }
-        #confirm-buttons Button { margin-left: 2; }
-        """
-
-        def __init__(self, existing_files, message=None):
-            super().__init__()
-            self.existing_files = existing_files
-            self.message = message
-
-        def compose(self) -> ComposeResult:
-            names = ", ".join(self.existing_files)
-            with Vertical(id="confirm-dialog"):
-                yield Label("Overwrite existing files?", id="confirm-title")
-                yield Static(
-                    Text(
-                        self.message
-                        or f"{names} already exist in the output directory."
-                    )
-                )
-                with Horizontal(id="confirm-buttons"):
-                    yield Button("Cancel", id="cancel")
-                    yield Button("Overwrite", id="overwrite", variant="primary")
-
-        def on_button_pressed(self, event):
-            event.stop()
-            self.dismiss(event.button.id == "overwrite")
-
-        def action_cancel(self):
-            self.dismiss(False)
-
-    class MlpLayoutApp(App):
+    class MlpLayoutFletApp:
         """Edit an MLP layout, preview the generated C code and write it."""
 
-        TITLE = "MLP layout generator"
-        SUB_TITLE = "writes mlp_layout.h and mlp_layout.c"
+        def __init__(self, page: ft.Page, args, loaded=None):
+            """Initialize UI state, controls, and layout defaults."""
+            self.page = page
+            self.args = args
 
-        BINDINGS: ClassVar[list[Binding]] = [
-            Binding("ctrl+g", "generate", "Generate files", priority=True),
-            Binding("ctrl+r", "suggest", "Suggest sizes", priority=True),
-            Binding("ctrl+o", "open_layout", "Open", priority=True),
-            Binding("ctrl+s", "save_layout", "Save", priority=True),
-            Binding("ctrl+q", "quit", "Quit"),
-            Binding("ctrl+x", "forced_quit_x", "Quit", show=False, priority=True),
-            Binding("ctrl+c", "forced_quit_c", "Quit", show=False, priority=True),
-        ]
+            # ---- model state -------------------------------------------------
+            self.task_name = args.task or "classification"
+            self.loss_choice = args.loss or "auto"
+            self.lr_decay_text = str(
+                args.lr_decay if args.lr_decay is not None else 1.0
+            )
+            self.lr_mult_text = str(
+                args.lr_multiplier if args.lr_multiplier is not None else 1.0
+            )
+            self.outdir_text = args.output_dir or "."
+            self.overwrite_default = bool(args.overwrite)
 
-        CSS = """
-        #top { height: auto; padding: 1 1 0 1; }
-        .field { height: auto; width: 1fr; margin-right: 2; }
-        .field.narrow { width: 16; }
-        .field Label { color: $text-muted; }
-
-        #main { height: 1fr; padding: 0 1; }
-        #left { width: 68; border: round $primary; padding: 0 1; }
-        #rows-head { height: 1; color: $text-muted; }
-        #rows-head Label { height: 1; }
-        #rows { height: 1fr; }
-        .row { height: 3; }
-        .row Label { height: 3; content-align: left middle; }
-        .c-name { width: 9; }
-        .c-n { width: 10; }
-        .c-act { width: 19; }
-        .c-lr { width: 12; }
-        .c-mom { width: 11; }
-        .dash { color: $text-muted; }
-        #status { height: auto; max-height: 12; padding-top: 1; border-top: solid $primary-muted; }
-
-        #tabs { width: 1fr; margin-left: 1; }
-        TabPane ScrollableContainer { height: 1fr; }
-        .preview { width: auto; padding: 0 1; }
-
-        #bottom { height: auto; padding: 0 1; }
-        #bottom Label { width: auto; padding: 1 1 0 0; color: $text-muted; }
-        #outdir { width: 1fr; }
-        #bottom Button { margin-left: 1; min-width: 10; }
-        """
-
-        def __init__(
-            self,
-            task="classification",
-            loss=None,
-            lr_decay=1.0,
-            lr_multiplier=1.0,
-            output_dir=".",
-            overwrite=False,
-            initial=None,
-            layout_path=None,
-            save_default=None,
-        ):
-            super().__init__()
-            self.task_name = task
-            self.loss_choice = loss or "auto"
-            self.lr_decay_text = str(lr_decay)
-            self.lr_mult_text = str(lr_multiplier)
-            self.outdir_text = output_dir
-            self.overwrite_default = overwrite
             self.layer_rows = [
                 self._new_row(4, None),
                 self._new_row(8, HIDDEN_DEFAULT),
-                self._new_row(3, default_output_activation(task, 3)),
+                self._new_row(3, default_output_activation(self.task_name, 3)),
             ]
-            self.last_messages = []
-            self.last_outdir = output_dir
-            self.exit_message = None
-            self.has_clang_format = clang_format_available()
-            self._preview_timer = None
-            # JSON layout file currently open / last saved, and the path that
-            # the Save dialog suggests when no file has been opened yet.
-            self.layout_path = os.path.abspath(layout_path) if layout_path else None
-            self.save_default = os.path.abspath(save_default) if save_default else None
-            if initial:
-                self._adopt(initial)
-            self._update_subtitle()
+
+            if loaded:
+                self._adopt(loaded)
+
+            self.layout_path = (
+                os.path.abspath(args.load) if getattr(args, "load", None) else None
+            )
+            self.save_default = (
+                os.path.abspath(args.save) if getattr(args, "save", None) else None
+            )
+
+            # ---- control references ------------------------------------------
+            self.neuron_fields = {}
+            self.act_dropdowns = {}
+            self.lr_fields = {}
+            self.mom_fields = {}
+            self.layer_rows_column = None
+            self.status_text = None
+            self.network_view = None
+            self.h_view = None
+            self.c_view = None
+            self.output_dir_field = None
+            self.task_dropdown = None
+            self.hidden_count_field = None
+            self.loss_dropdown = None
+            self.lr_decay_field = None
+            self.lr_mult_field = None
+            self.file_picker = None
+            self._preview_task = None
+
+        # ---- model helpers ---------------------------------------------------
+
+        @staticmethod
+        def _new_row(neurons, activation):
+            """Create a default layer-row state dictionary."""
+            return {
+                "neurons": str(neurons),
+                "act": activation,
+                "lr": "0.01",
+                "mom": "0.0",
+            }
 
         def _adopt(self, data):
-            """Make the model (not the widgets) match a loaded layout."""
+            """Load layout data into the UI state."""
             self.task_name = data["task"]
             self.loss_choice = data["loss"] or "auto"
             self.lr_decay_text = str(data["lr_decay"])
@@ -1518,237 +1285,443 @@ if TEXTUAL_AVAILABLE:
                 )
             self.layer_rows = rows
 
-        def _update_subtitle(self):
-            base = "writes mlp_layout.h and mlp_layout.c"
-            if self.layout_path:
-                self.sub_title = f"{os.path.basename(self.layout_path)} · {base}"
-            else:
-                self.sub_title = base
+        # ---- build -----------------------------------------------------------
 
-        @staticmethod
-        def _new_row(neurons, activation):
-            return {
-                "neurons": str(neurons),
-                "act": activation,
-                "lr": "0.01",
-                "mom": "0.0",
-            }
+        def build(self):
+            """Build and attach the Flet UI controls."""
+            self.page.title = "MLP layout generator"
+            self.page.theme_mode = ft.ThemeMode.DARK
+            self.page.padding = 10
 
-        # ---- layout -----------------------------------------------------------
+            try:
+                self.page.window.width = 1280
+                self.page.window.height = 860
+                self.page.window.update()
+            except AttributeError:
+                self.page.window_width = 1280
+                self.page.window_height = 860
 
-        def compose(self) -> ComposeResult:
-            yield Header()
-            with Horizontal(id="top"):
-                with Vertical(classes="field"):
-                    yield Label("Task")
-                    yield Select(
-                        [
-                            ("Classification", "classification"),
-                            ("Regression", "regression"),
-                        ],
-                        value=self.task_name,
-                        allow_blank=False,
-                        id="task",
-                    )
-                with Vertical(classes="field narrow"):
-                    yield Label("Hidden layers")
-                    yield Input(
-                        str(len(self.layer_rows) - 2),
-                        id="hidden-count",
-                        type="integer",
-                        validators=[
-                            Function(_valid_hidden_count, f"0 to {MAX_HIDDEN_LAYERS}")
-                        ],
-                    )
-                with Vertical(classes="field"):
-                    yield Label("Loss")
-                    yield Select(
-                        [
-                            ("Choose for me", "auto"),
-                            ("Mean squared error", "LOSS_MSE"),
-                            ("Cross-entropy", "LOSS_CROSS_ENTROPY"),
-                        ],
-                        value=self.loss_choice,
-                        allow_blank=False,
-                        id="loss",
-                    )
-                with Vertical(classes="field narrow"):
-                    yield Label("LR decay")
-                    yield Input(
-                        self.lr_decay_text,
-                        id="lr-decay",
-                        type="number",
-                        validators=[Function(_valid_positive, "> 0")],
-                    )
-                with Vertical(classes="field narrow"):
-                    yield Label("LR multiplier")
-                    yield Input(
-                        self.lr_mult_text,
-                        id="lr-mult",
-                        type="number",
-                        validators=[Function(_valid_positive, "> 0")],
-                    )
+            self.file_picker = ft.FilePicker()
+            self.page.services.append(self.file_picker)
 
-            with Horizontal(id="main"):
-                with Vertical(id="left"):
-                    with Horizontal(id="rows-head"):
-                        yield Label("Layer", classes="c-name")
-                        yield Label("Neurons", classes="c-n")
-                        yield Label("Activation", classes="c-act")
-                        yield Label("Learn rate", classes="c-lr")
-                        yield Label("Momentum", classes="c-mom")
-                    yield VerticalScroll(id="rows")
-                    yield Static(id="status")
-                with TabbedContent(id="tabs", initial="tab-net"):
-                    with TabPane("Network", id="tab-net"), ScrollableContainer():
-                        yield Static(id="network", classes="preview")
-                    with TabPane("mlp_layout.h", id="tab-h"), ScrollableContainer():
-                        yield Static(id="hview", classes="preview")
-                    with TabPane("mlp_layout.c", id="tab-c"), ScrollableContainer():
-                        yield Static(id="cview", classes="preview")
+            # -- header --
+            header = ft.Column(
+                [
+                    ft.Text("MLP layout generator", size=20, weight=ft.FontWeight.BOLD),
+                    ft.Text(
+                        "writes mlp_layout.h and mlp_layout.c",
+                        size=12,
+                        color=ft.Colors.GREY_500,
+                    ),
+                ],
+                spacing=0,
+            )
 
-            with Horizontal(id="bottom"):
-                yield Label("Output directory")
-                yield Input(self.outdir_text, id="outdir")
-                yield Button(
-                    "Browse", id="browse", tooltip="Choose the output directory"
+            # -- top fields --
+            self.task_dropdown = ft.Dropdown(
+                label="Task",
+                value=self.task_name,
+                options=[
+                    ft.dropdown.Option("classification", "Classification"),
+                    ft.dropdown.Option("regression", "Regression"),
+                ],
+                on_select=self._on_task_change,
+                width=180,
+            )
+            self.hidden_count_field = ft.TextField(
+                label="Hidden layers",
+                value=str(len(self.layer_rows) - 2),
+                on_change=self._on_hidden_count_change,
+                width=130,
+            )
+            self.loss_dropdown = ft.Dropdown(
+                label="Loss",
+                value=self.loss_choice,
+                options=[
+                    ft.dropdown.Option("auto", "Choose for me"),
+                    ft.dropdown.Option("LOSS_MSE", "Mean squared error"),
+                    ft.dropdown.Option("LOSS_CROSS_ENTROPY", "Cross-entropy"),
+                ],
+                on_select=self._on_loss_change,
+                width=220,
+            )
+            self.lr_decay_field = ft.TextField(
+                label="LR decay",
+                value=self.lr_decay_text,
+                on_change=self._on_lr_decay_change,
+                width=130,
+            )
+            self.lr_mult_field = ft.TextField(
+                label="LR multiplier",
+                value=self.lr_mult_text,
+                on_change=self._on_lr_mult_change,
+                width=130,
+            )
+            top_row = ft.Row(
+                [
+                    self.task_dropdown,
+                    self.hidden_count_field,
+                    self.loss_dropdown,
+                    self.lr_decay_field,
+                    self.lr_mult_field,
+                ],
+                spacing=10,
+            )
+
+            # -- left panel (layers) --
+            self.layer_rows_column = ft.Column(spacing=4, scroll=ft.ScrollMode.AUTO)
+            self.status_text = ft.Text("", size=13, font_family=MONO)
+
+            column_header = ft.Row(
+                [
+                    ft.Text("Layer", width=80, color=ft.Colors.GREY_500, size=12),
+                    ft.Text("Neurons", width=80, color=ft.Colors.GREY_500, size=12),
+                    ft.Text("Activation", width=170, color=ft.Colors.GREY_500, size=12),
+                    ft.Text("Learn rate", width=100, color=ft.Colors.GREY_500, size=12),
+                    ft.Text("Momentum", width=100, color=ft.Colors.GREY_500, size=12),
+                ],
+                spacing=8,
+            )
+
+            left_panel = ft.Container(
+                content=ft.Column(
+                    [
+                        ft.Text("Layers", size=14, weight=ft.FontWeight.BOLD),
+                        column_header,
+                        ft.Container(self.layer_rows_column, expand=True),
+                        ft.Container(
+                            self.status_text,
+                            padding=6,
+                            border=ft.Border.only(
+                                top=ft.BorderSide(1, ft.Colors.GREY_800)
+                            ),
+                        ),
+                    ],
+                    spacing=6,
+                    expand=True,
+                ),
+                border=ft.Border.all(1, ft.Colors.GREY_700),
+                border_radius=8,
+                padding=10,
+                width=600,
+            )
+
+            # -- right panel (tabs) --
+            self.network_view = ft.Container(expand=True)
+            self.h_view = ft.Text(
+                "",
+                selectable=True,
+                font_family=MONO,
+                size=SRC_SIZE,
+                no_wrap=True,
+                color="#F6F3E8",
+            )
+            self.c_view = ft.Text(
+                "",
+                selectable=True,
+                font_family=MONO,
+                size=SRC_SIZE,
+                no_wrap=True,
+                color="#F6F3E8",
+            )
+
+            right_tabs = ft.Tabs(
+                length=3,
+                selected_index=0,
+                animation_duration=0,
+                expand=True,
+                content=ft.Column(
+                    expand=True,
+                    controls=[
+                        ft.TabBar(
+                            tabs=[
+                                ft.Tab(label="Network"),
+                                ft.Tab(label="mlp_layout.h"),
+                                ft.Tab(label="mlp_layout.c"),
+                            ]
+                        ),
+                        ft.TabBarView(
+                            expand=True,
+                            controls=[
+                                ft.Container(
+                                    content=ft.Column(
+                                        [
+                                            ft.Row(
+                                                [
+                                                    ft.Container(
+                                                        content=self.network_view,
+                                                        padding=ft.Padding.only(
+                                                            bottom=24
+                                                        ),
+                                                    )
+                                                ],
+                                                scroll=ft.ScrollMode.ALWAYS,
+                                                vertical_alignment=ft.CrossAxisAlignment.START,
+                                            )
+                                        ],
+                                        scroll=ft.ScrollMode.AUTO,
+                                        expand=True,
+                                    ),
+                                    padding=ft.Padding.only(
+                                        left=12, top=12, right=12, bottom=40
+                                    ),
+                                    expand=True,
+                                    alignment=ft.Alignment.TOP_LEFT,
+                                ),
+                                ft.Container(
+                                    content=ft.Column(
+                                        [
+                                            ft.Row(
+                                                [
+                                                    ft.Container(
+                                                        content=self.h_view,
+                                                        padding=ft.Padding.only(
+                                                            bottom=24
+                                                        ),
+                                                    )
+                                                ],
+                                                scroll=ft.ScrollMode.ALWAYS,
+                                                vertical_alignment=ft.CrossAxisAlignment.START,
+                                            )
+                                        ],
+                                        scroll=ft.ScrollMode.AUTO,
+                                        expand=True,
+                                    ),
+                                    expand=True,
+                                    bgcolor=ft.Colors.BLACK,
+                                    padding=8,
+                                ),
+                                ft.Container(
+                                    content=ft.Column(
+                                        [
+                                            ft.Row(
+                                                [
+                                                    ft.Container(
+                                                        content=self.c_view,
+                                                        padding=ft.Padding.only(
+                                                            bottom=24
+                                                        ),
+                                                    )
+                                                ],
+                                                scroll=ft.ScrollMode.ALWAYS,
+                                                vertical_alignment=ft.CrossAxisAlignment.START,
+                                            )
+                                        ],
+                                        scroll=ft.ScrollMode.AUTO,
+                                        expand=True,
+                                    ),
+                                    expand=True,
+                                    bgcolor=ft.Colors.BLACK,
+                                    padding=8,
+                                ),
+                            ],
+                        ),
+                    ],
+                ),
+            )
+            right_panel = ft.Container(
+                content=right_tabs,
+                expand=True,
+                border=ft.Border.all(1, ft.Colors.GREY_700),
+                border_radius=8,
+                padding=4,
+            )
+
+            main_row = ft.Row([left_panel, right_panel], spacing=10, expand=True)
+
+            # -- bottom bar --
+            self.output_dir_field = ft.TextField(
+                label="Output directory",
+                value=self.outdir_text,
+                expand=True,
+                on_change=self._on_outdir_change,
+            )
+            bottom_row = ft.Row(
+                [
+                    self.output_dir_field,
+                    ft.Button(
+                        "Browse", icon=ft.Icons.FOLDER_OPEN, on_click=self._on_browse
+                    ),
+                    ft.Button(
+                        "Suggest", icon=ft.Icons.AUTO_AWESOME, on_click=self._on_suggest
+                    ),
+                    ft.Button(
+                        "Open", icon=ft.Icons.FOLDER, on_click=self._on_open_layout
+                    ),
+                    ft.Button(
+                        "Save", icon=ft.Icons.SAVE, on_click=self._on_save_layout
+                    ),
+                    ft.FilledButton(
+                        "Generate", icon=ft.Icons.BUILD, on_click=self._on_generate
+                    ),
+                ],
+                spacing=8,
+            )
+
+            self.page.add(
+                ft.Column(
+                    [header, top_row, main_row, bottom_row],
+                    spacing=10,
+                    expand=True,
                 )
-                yield Button(
-                    "Open",
-                    id="open",
-                    tooltip="Open the network parameters from a JSON file (Ctrl+O)",
-                )
-                yield Button(
-                    "Save",
-                    id="save",
-                    tooltip="Save the network parameters to a JSON file (Ctrl+S)",
-                )
-            yield Footer()
+            )
+            self.page.update()
 
-        def _make_row(self, i):
+            self._rebuild_layer_rows()
+            self._schedule_preview()
+
+        # ---- layer row controls ----------------------------------------------
+
+        def _make_layer_row(self, i):
+            """Create Flet controls for one layer row."""
             row = self.layer_rows[i]
             last = len(self.layer_rows) - 1
             name = "Input" if i == 0 else ("Output" if i == last else f"Hidden {i}")
-            cells = [
-                Label(name, classes="c-name"),
-                Input(
-                    row["neurons"],
-                    id=f"neu-{i}",
-                    type="integer",
-                    classes="c-n",
-                    validators=[Function(_valid_neurons, f"1 to {MAX_NEURONS}")],
-                ),
-            ]
-            if i == 0:
-                cells += [
-                    Label("none", classes="c-act dash"),
-                    Label("", classes="c-lr"),
-                    Label("", classes="c-mom"),
-                ]
-            else:
-                cells += [
-                    Select(
-                        [(a, a) for a in ACTIVATION_FUNCTIONS],
-                        value=row["act"],
-                        allow_blank=False,
-                        id=f"act-{i}",
-                        classes="c-act",
-                    ),
-                    Input(
-                        row["lr"],
-                        id=f"lr-{i}",
-                        type="number",
-                        classes="c-lr",
-                        validators=[Function(_valid_rate, ">= 0")],
-                    ),
-                    Input(
-                        row["mom"],
-                        id=f"mom-{i}",
-                        type="number",
-                        classes="c-mom",
-                        validators=[Function(_valid_momentum, "0 to < 1")],
-                    ),
-                ]
-            return Horizontal(*cells, classes="row", id=f"row-{i}")
 
-        def sync_rows(self):
-            """Copy the current widget values into the model.
-
-            Called right before the rows are rebuilt or the files are written, so
-            an edit can never be lost to message ordering.
-            """
-            for i, row in enumerate(self.layer_rows):
-                try:
-                    row["neurons"] = self.query_one(f"#neu-{i}", Input).value
-                    if i > 0:
-                        row["lr"] = self.query_one(f"#lr-{i}", Input).value
-                        row["mom"] = self.query_one(f"#mom-{i}", Input).value
-                        activation = self.query_one(f"#act-{i}", Select).value
-                        if isinstance(activation, str):
-                            row["act"] = activation
-                except NoMatches:
-                    pass
-
-        async def rebuild_rows(self):
-            box = self.query_one("#rows", VerticalScroll)
-            await box.remove_children()
-            await box.mount_all(
-                [self._make_row(i) for i in range(len(self.layer_rows))]
+            neu_field = ft.TextField(
+                value=row["neurons"],
+                width=80,
+                on_change=lambda e, idx=i: self._on_neuron_change(idx, e),
+                content_padding=8,
+                text_size=12,
             )
-            self.schedule_preview()
+            self.neuron_fields[i] = neu_field
 
-        async def on_mount(self):
-            self.query_one("#left").border_title = "Layers"
-            try:
-                self.theme_changed_signal.subscribe(
-                    self, lambda _theme: self.schedule_preview()
+            controls = [
+                ft.Container(ft.Text(name, size=12), width=80),
+                neu_field,
+            ]
+
+            if i == 0:
+                controls.append(
+                    ft.Container(
+                        ft.Text("none", italic=True, color=ft.Colors.GREY_500, size=12),
+                        width=170,
+                    )
                 )
-            except AttributeError:
-                pass
-            await self.rebuild_rows()
+                controls.append(ft.Container(width=100))
+                controls.append(ft.Container(width=100))
+            else:
+                dd = ft.Dropdown(
+                    value=row["act"],
+                    width=170,
+                    options=[ft.dropdown.Option(a) for a in ACTIVATION_FUNCTIONS],
+                    on_select=lambda e, idx=i: self._on_activation_change(idx, e),
+                    text_size=12,
+                    content_padding=8,
+                )
+                self.act_dropdowns[i] = dd
 
-        # ---- events -----------------------------------------------------------
+                lr_field = ft.TextField(
+                    value=row["lr"],
+                    width=100,
+                    on_change=lambda e, idx=i: self._on_lr_change(idx, e),
+                    content_padding=8,
+                    text_size=12,
+                )
+                self.lr_fields[i] = lr_field
 
-        async def on_input_changed(self, event):
-            wid = event.input.id or ""
-            if wid == "hidden-count":
-                await self.apply_hidden_count(event.value)
-                return
-            kind, _, index = wid.partition("-")
-            fields = {"neu": "neurons", "lr": "lr", "mom": "mom"}
-            if kind in fields and index.isdigit() and int(index) < len(self.layer_rows):
-                self.layer_rows[int(index)][fields[kind]] = event.value
-            self.schedule_preview()
+                mom_field = ft.TextField(
+                    value=row["mom"],
+                    width=100,
+                    on_change=lambda e, idx=i: self._on_mom_change(idx, e),
+                    content_padding=8,
+                    text_size=12,
+                )
+                self.mom_fields[i] = mom_field
 
-        def on_select_changed(self, event):
-            wid = event.select.id or ""
-            if wid == "task":
-                self.task_name = event.value
-            elif wid == "loss":
-                self.loss_choice = event.value
-            elif (
-                wid.startswith("act-")
-                and wid[4:].isdigit()
-                and int(wid[4:]) < len(self.layer_rows)
-            ):
-                self.layer_rows[int(wid[4:])]["act"] = event.value
-            self.schedule_preview()
+                controls.append(dd)
+                controls.append(lr_field)
+                controls.append(mom_field)
 
-        async def on_button_pressed(self, event):
-            if event.button.id == "browse":
-                self.action_browse()
-            elif event.button.id == "open":
-                self.action_open_layout()
-            elif event.button.id == "save":
-                self.action_save_layout()
+            return ft.Row(
+                controls, spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER
+            )
 
-        async def apply_hidden_count(self, text):
-            self.sync_rows()
-            count = _to_int(text)
+        def _rebuild_layer_rows(self):
+            """Rebuild all layer-row controls from state."""
+            self.neuron_fields = {}
+            self.act_dropdowns = {}
+            self.lr_fields = {}
+            self.mom_fields = {}
+            controls = [self._make_layer_row(i) for i in range(len(self.layer_rows))]
+            if self.layer_rows_column is not None:
+                self.layer_rows_column.controls = controls
+                self._safe_update()
+
+        def _sync_from_controls(self):
+            """Copy current control values back into row state."""
+            for i, field in self.neuron_fields.items():
+                if i < len(self.layer_rows):
+                    self.layer_rows[i]["neurons"] = field.value
+            for i, dd in self.act_dropdowns.items():
+                if i < len(self.layer_rows) and isinstance(dd.value, str):
+                    self.layer_rows[i]["act"] = dd.value
+            for i, field in self.lr_fields.items():
+                if i < len(self.layer_rows):
+                    self.layer_rows[i]["lr"] = field.value
+            for i, field in self.mom_fields.items():
+                if i < len(self.layer_rows):
+                    self.layer_rows[i]["mom"] = field.value
+
+        # ---- field change handlers -------------------------------------------
+
+        def _on_task_change(self, e):
+            """Handle task selection changes."""
+            self.task_name = e.control.value
+            self._schedule_preview()
+
+        def _on_loss_change(self, e):
+            """Handle loss selection changes."""
+            self.loss_choice = e.control.value
+            self._schedule_preview()
+
+        def _on_lr_decay_change(self, e):
+            """Handle LR decay input changes."""
+            self.lr_decay_text = e.control.value
+            self._schedule_preview()
+
+        def _on_lr_mult_change(self, e):
+            """Handle LR multiplier input changes."""
+            self.lr_mult_text = e.control.value
+            self._schedule_preview()
+
+        def _on_outdir_change(self, e):
+            """Handle output directory input changes."""
+            self.outdir_text = e.control.value
+
+        def _on_neuron_change(self, i, e):
+            """Handle neuron-count input changes for a layer."""
+            if i < len(self.layer_rows):
+                self.layer_rows[i]["neurons"] = e.control.value
+            self._schedule_preview()
+
+        def _on_activation_change(self, i, e):
+            """Handle activation selection changes for a layer."""
+            if i < len(self.layer_rows) and isinstance(e.control.value, str):
+                self.layer_rows[i]["act"] = e.control.value
+            self._schedule_preview()
+
+        def _on_lr_change(self, i, e):
+            """Handle learning-rate input changes for a layer."""
+            if i < len(self.layer_rows):
+                self.layer_rows[i]["lr"] = e.control.value
+            self._schedule_preview()
+
+        def _on_mom_change(self, i, e):
+            """Handle momentum input changes for a layer."""
+            if i < len(self.layer_rows):
+                self.layer_rows[i]["mom"] = e.control.value
+            self._schedule_preview()
+
+        def _on_hidden_count_change(self, e):
+            """Resize hidden layers to the requested count."""
+            count = _to_int(e.control.value)
             current = len(self.layer_rows) - 2
             if count is None or not 0 <= count <= MAX_HIDDEN_LAYERS or count == current:
-                self.schedule_preview()
+                self._schedule_preview()
                 return
+            self._sync_from_controls()
             n_in = _to_int(self.layer_rows[0]["neurons"]) or 4
             n_out = _to_int(self.layer_rows[-1]["neurons"]) or 3
             suggested = recommend_hidden_sizes(n_in, n_out, count)
@@ -1756,17 +1729,19 @@ if TEXTUAL_AVAILABLE:
             for k in range(len(hidden), count):
                 hidden.append(self._new_row(suggested[k], HIDDEN_DEFAULT))
             self.layer_rows = [self.layer_rows[0]] + hidden + [self.layer_rows[-1]]
-            await self.rebuild_rows()
+            self._rebuild_layer_rows()
+            self._schedule_preview()
 
-        # ---- actions ----------------------------------------------------------
+        # ---- Suggest ---------------------------------------------------------
 
-        async def action_suggest(self):
-            self.sync_rows()
+        def _on_suggest(self, e):
+            """Apply suggested hidden-layer sizes and defaults."""
+            self._sync_from_controls()
             n_in = _to_int(self.layer_rows[0]["neurons"])
             n_out = _to_int(self.layer_rows[-1]["neurons"])
             if n_in is None or n_out is None or n_in < 1 or n_out < 1:
-                self.notify(
-                    "Enter valid input and output sizes first.", severity="warning"
+                self._show_message(
+                    "Warning", "Enter valid input and output sizes first."
                 )
                 return
             sizes = recommend_hidden_sizes(n_in, n_out, len(self.layer_rows) - 2)
@@ -1776,195 +1751,100 @@ if TEXTUAL_AVAILABLE:
             self.layer_rows[-1]["act"] = default_output_activation(
                 self.task_name, n_out
             )
-            await self.rebuild_rows()
-            self.notify("Hidden sizes and activations reset to the suggested defaults.")
+            self._rebuild_layer_rows()
+            self._schedule_preview()
 
-        def action_browse(self):
-            start = self.query_one("#outdir", Input).value.strip() or "."
-            self.push_screen(BrowseDirScreen(start), self._set_outdir)
+        # ---- preview ---------------------------------------------------------
 
-        def _set_outdir(self, path: str | None) -> None:
-            if path:
-                self.query_one("#outdir", Input).value = path
-
-        # ---- layout files (JSON) -----------------------------------------------
-
-        def _picker_start(self):
-            """(folder, file name) the Open/Save dialogs start with."""
-            known = self.layout_path or self.save_default
-            if known:
-                return os.path.dirname(known), os.path.basename(known)
-            outdir = os.path.abspath(
-                os.path.expanduser(
-                    self.query_one("#outdir", Input).value.strip() or "."
-                )
-            )
-            return (
-                outdir if os.path.isdir(outdir) else os.getcwd()
-            ), DEFAULT_LAYOUT_FILE
-
-        def action_open_layout(self):
-            if isinstance(self.screen, ModalScreen):
-                return
-            directory, name = self._picker_start()
-            known = self.layout_path and os.path.isfile(self.layout_path)
-            self.push_screen(
-                FilePickerScreen("open", directory, name if known else ""),
-                self._open_chosen,
-            )
-
-        async def _open_chosen(self, path):
-            if not path:
-                return
+        def _schedule_preview(self):
+            """Schedule a debounced preview refresh."""
             try:
-                data = load_layout_file(path)
-                check_ui_limits(data)
-            except ValueError as exc:
-                self.notify(
-                    f"Could not open the layout: {exc}",
-                    severity="error",
-                    timeout=10,
-                    markup=False,
-                )
-                return
-            await self.load_layout(data)
-            self.layout_path = path
-            self._update_subtitle()
-            self.notify(f"Opened {path}", markup=False)
+                if self._preview_task and not self._preview_task.done():
+                    self._preview_task.cancel()
+                self._preview_task = asyncio.create_task(self._delayed_preview())
+            except RuntimeError:
+                self._update_preview()
 
-        async def load_layout(self, data):
-            """Replace the whole form with a loaded layout."""
-            self._adopt(data)
-            # Rebuild the rows first: the change handlers below read the widgets.
-            await self.rebuild_rows()
-            self.query_one("#task", Select).value = self.task_name
-            self.query_one("#loss", Select).value = self.loss_choice
-            self.query_one("#lr-decay", Input).value = self.lr_decay_text
-            self.query_one("#lr-mult", Input).value = self.lr_mult_text
-            self.query_one("#hidden-count", Input).value = str(len(self.layer_rows) - 2)
-            self.schedule_preview()
+        async def _delayed_preview(self):
+            """Refresh the preview after a short delay."""
+            try:
+                await asyncio.sleep(0.15)
+                self._update_preview()
+            except asyncio.CancelledError:
+                pass
 
-        def action_save_layout(self):
-            if isinstance(self.screen, ModalScreen):
+        def _update_preview(self):
+            """Validate state and refresh the preview panels."""
+            if self.status_text is None:
                 return
             params, errors = self.collect()
+
             if errors:
-                self.notify(
-                    "Fix the highlighted fields before saving.", severity="error"
+                lines = []
+                for msg in errors[:6]:
+                    lines.append(f"✖ {msg}")
+                if len(errors) > 6:
+                    lines.append(f"... and {len(errors) - 6} more problems")
+                self.status_text.value = "\n".join(lines)
+                self.status_text.color = ft.Colors.RED_400
+                hint = ft.Text(
+                    "Fix the highlighted fields to see the preview.",
+                    italic=True,
+                    color=ft.Colors.GREY_500,
                 )
+                self.network_view.content = hint
+                message = "Fix the highlighted fields to see the preview."
+                self.h_view.spans = []
+                self.h_view.value = message
+                self.c_view.spans = []
+                self.c_view.value = message
+                self._safe_update()
                 return
-            directory, name = self._picker_start()
-            self.push_screen(
-                FilePickerScreen("save", directory, name),
-                lambda path: self._save_chosen(params, path),
+
+            layers = params["layers"]
+            weights = sum(
+                layers[i] * (layers[i - 1] + 1) for i in range(1, len(layers))
+            )
+            kib = estimate_float_bytes(layers) / 1024
+            origin = "chosen by you" if self.loss_choice != "auto" else "recommended"
+
+            lines = [
+                "✔ Ready: use Generate, Open, or Save buttons below.",
+                f"Loss: {params['loss']} ({origin})",
+                " → ".join(str(n) for n in layers),
+                f"{weights:,} weights, about {kib:,.1f} KiB of float data",
+            ]
+            for warning in params["warnings"]:
+                lines.append(f"⚠ {warning}")
+            self.status_text.value = "\n".join(lines)
+            self.status_text.color = ft.Colors.GREEN_400
+
+            self.network_view.content = render_network_flet(
+                layers, params["activations"]
             )
 
-        def _save_chosen(self, params, path):
-            if not path:
-                return
-            if os.path.exists(path) and path != self.layout_path:
-                self.push_screen(
-                    ConfirmOverwriteScreen(
-                        [os.path.basename(path)], f"{path} already exists. Replace it?"
-                    ),
-                    lambda ok: ok and self._write_layout(params, path),
-                )
-            else:
-                self._write_layout(params, path)
-
-        def _write_layout(self, params, path):
-            data = layout_to_dict(
-                params["layers"],
+            header, source = render_files(
+                layers,
                 params["activations"],
                 params["learning_rates"],
                 params["momentums"],
-                self.task_name,
-                None if self.loss_choice == "auto" else self.loss_choice,
+                params["loss"],
                 params["lr_decay"],
                 params["lr_multiplier"],
             )
-            try:
-                os.makedirs(os.path.dirname(path), exist_ok=True)
-                save_layout_file(path, data)
-            except OSError as exc:
-                self.notify(
-                    f"Could not save the layout: {exc}",
-                    severity="error",
-                    timeout=10,
-                    markup=False,
-                )
-                return
-            self.layout_path = path
-            self._update_subtitle()
-            self.notify(f"Saved {path}", markup=False)
+            h_text = clang_format_text(header, MLP_HEADER_NAME)
+            c_text = clang_format_text(source, MLP_SOURCE_NAME)
+            self.h_view.value = None
+            self.h_view.spans = highlight_c_code(h_text)
+            self.c_view.value = None
+            self.c_view.spans = highlight_c_code(c_text)
 
-        def action_generate(self):
-            self.sync_rows()
-            params, errors = self.collect()
-            if errors:
-                self.notify("Fix the highlighted fields first.", severity="error")
-                return
-            outdir = self.query_one("#outdir", Input).value.strip() or "."
-            existing = [
-                name
-                for name in (MLP_HEADER_NAME, MLP_SOURCE_NAME)
-                if os.path.exists(os.path.join(outdir, name))
-            ]
-            if existing and not self.overwrite_default:
-                self.push_screen(
-                    ConfirmOverwriteScreen(existing),
-                    lambda overwrite: (
-                        overwrite
-                        and self._finish_generate(params, outdir, overwrite=True)
-                    ),
-                )
-            else:
-                self._finish_generate(params, outdir, overwrite=bool(existing))
+            self._safe_update()
 
-        def _finish_generate(self, params, outdir, overwrite=False):
-            try:
-                os.makedirs(outdir, exist_ok=True)
-                header, source = render_files(
-                    params["layers"],
-                    params["activations"],
-                    params["learning_rates"],
-                    params["momentums"],
-                    params["loss"],
-                    params["lr_decay"],
-                    params["lr_multiplier"],
-                )
-                messages = write_outputs(outdir, header, source, overwrite=overwrite)
-            except OSError as exc:
-                self.notify(f"Could not write the files: {exc}", severity="error")
-                return
-            self.last_messages = messages
-            self.last_outdir = os.path.abspath(outdir)
-            report = (
-                [f"Written to {self.last_outdir}", ""]
-                + messages
-                + ["", "Next steps (C):"]
-                + NEXT_STEPS_C
-            )
-            self.push_screen(ResultScreen(report), self._after_result)
-
-        def _after_result(self, quit_requested):
-            if quit_requested:
-                self.exit()
-
-        def _forced_quit(self, key):
-            self.exit_message = f"MLP Layout Generator: forced close ({key})."
-            self.exit()
-
-        def action_forced_quit_c(self):
-            self._forced_quit("Ctrl+C")
-
-        def action_forced_quit_x(self):
-            self._forced_quit("Ctrl+X")
-
-        # ---- validation and preview -------------------------------------------
+        # ---- validation ------------------------------------------------------
 
         def collect(self):
-            """Read the form. Returns (params, errors); params is None on errors."""
+            """Collect and validate UI values into layout parameters."""
             errors = []
             last = len(self.layer_rows) - 1
             layers, activations, learning_rates, momentums = [], [], [], []
@@ -1991,10 +1871,14 @@ if TEXTUAL_AVAILABLE:
                     mom = 0.0
                 momentums.append(mom)
 
-            lr_decay = _to_float(self.query_one("#lr-decay", Input).value)
+            lr_decay = _to_float(
+                self.lr_decay_field.value if self.lr_decay_field else "1"
+            )
             if lr_decay is None or lr_decay <= 0:
                 errors.append("LR decay must be a number greater than 0.")
-            lr_multiplier = _to_float(self.query_one("#lr-mult", Input).value)
+            lr_multiplier = _to_float(
+                self.lr_mult_field.value if self.lr_mult_field else "1"
+            )
             if lr_multiplier is None or lr_multiplier <= 0:
                 errors.append("LR multiplier must be a number greater than 0.")
             if errors:
@@ -2022,55 +1906,219 @@ if TEXTUAL_AVAILABLE:
                 "warnings": warnings,
             }, []
 
-        def schedule_preview(self):
-            if self._preview_timer is not None:
-                self._preview_timer.stop()
-            self._preview_timer = self.set_timer(0.15, self.update_preview)
+        # ---- dialogs ---------------------------------------------------------
 
-        def update_preview(self):
+        def _safe_update(self):
+            """Update the Flet page, ignoring shutdown errors."""
+            try:
+                self.page.update()
+            except Exception:  # noqa: BLE001, S110 - best-effort UI update
+                pass
+
+        def _close_dialog(self, _e=None):
+            """Close the current dialog if one is open."""
+            try:
+                self.page.pop_dialog()
+            except Exception:  # noqa: BLE001, S110 - best-effort UI shutdown
+                pass
+
+        def _show_message(self, title, message):
+            """Show a simple modal message dialog."""
+            dialog = ft.AlertDialog(
+                modal=True,
+                title=ft.Text(title),
+                content=ft.Text(message, selectable=True),
+                actions=[ft.TextButton("OK", on_click=self._close_dialog)],
+            )
+            self.page.show_dialog(dialog)
+
+        def _show_result_dialog(self, lines):
+            """Show generation results in a modal dialog."""
+            content = ft.Column(
+                [
+                    ft.Text(line, selectable=True, size=13, font_family=MONO)
+                    for line in lines
+                ],
+                scroll=ft.ScrollMode.AUTO,
+                height=420,
+                spacing=2,
+            )
+            dialog = ft.AlertDialog(
+                modal=True,
+                title=ft.Text("Files generated"),
+                content=ft.Container(content=content, width=700),
+                actions=[ft.TextButton("OK", on_click=self._close_dialog)],
+            )
+            self.page.show_dialog(dialog)
+
+        def _confirm_overwrite(self, existing, callback):
+            """Ask before overwriting existing files."""
+            def on_overwrite(_e):
+                """Confirm overwrite and continue generation."""
+                self._close_dialog()
+                callback(True)
+
+            def on_cancel(_e):
+                """Cancel the overwrite confirmation."""
+                self._close_dialog()
+                callback(False)
+
+            dialog = ft.AlertDialog(
+                modal=True,
+                title=ft.Text("Overwrite existing files?"),
+                content=ft.Text(
+                    f"{', '.join(existing)} already exist in the output directory."
+                ),
+                actions=[
+                    ft.TextButton("Cancel", on_click=on_cancel),
+                    ft.FilledButton("Overwrite", on_click=on_overwrite),
+                ],
+            )
+            self.page.show_dialog(dialog)
+
+        # ---- file actions ----------------------------------------------------
+
+        def _picker_start_dir(self):
+            """Return the initial directory for file dialogs."""
+            if self.layout_path:
+                return os.path.dirname(self.layout_path)
+            if self.save_default:
+                return os.path.dirname(self.save_default)
+            raw = self.output_dir_field.value.strip() if self.output_dir_field else "."
+            outdir = os.path.abspath(os.path.expanduser(raw or "."))
+            return outdir if os.path.isdir(outdir) else os.getcwd()
+
+        def _suggest_save_name(self):
+            """Return the suggested layout filename."""
+            if self.layout_path:
+                return os.path.basename(self.layout_path)
+            return DEFAULT_LAYOUT_FILE
+
+        async def _on_browse(self, e):
+            """Pick an output directory with the file picker."""
+            path = await self.file_picker.get_directory_path(
+                dialog_title="Choose output directory",
+                initial_directory=self._picker_start_dir(),
+            )
+            if path:
+                self.output_dir_field.value = path
+                self.outdir_text = path
+                self._safe_update()
+
+        async def _on_open_layout(self, e):
+            """Pick and load a layout JSON file."""
+            files = await self.file_picker.pick_files(
+                dialog_title="Open layout (JSON file)",
+                initial_directory=self._picker_start_dir(),
+                file_type=ft.FilePickerFileType.CUSTOM,
+                allowed_extensions=["json"],
+                allow_multiple=False,
+            )
+            if not files:
+                return
+            await self._load_chosen(files[0].path)
+
+        async def _load_chosen(self, path):
+            """Load a chosen layout file into the UI."""
+            try:
+                data = load_layout_file(path)
+                check_ui_limits(data)
+            except ValueError as exc:
+                self._show_message("Could not open layout", str(exc))
+                return
+            self.load_layout(data)
+            self.layout_path = path
+            self._safe_update()
+
+        def load_layout(self, data):
+            """Apply loaded layout data to the controls."""
+            self._adopt(data)
+            self._rebuild_layer_rows()
+            self.task_dropdown.value = self.task_name
+            self.loss_dropdown.value = self.loss_choice
+            self.lr_decay_field.value = self.lr_decay_text
+            self.lr_mult_field.value = self.lr_mult_text
+            self.hidden_count_field.value = str(len(self.layer_rows) - 2)
+            self._schedule_preview()
+
+        async def _on_save_layout(self, e):
+            """Save the current layout to a JSON file."""
+            self._sync_from_controls()
             params, errors = self.collect()
-            network = self.query_one("#network", Static)
-            hview = self.query_one("#hview", Static)
-            cview = self.query_one("#cview", Static)
-            status = Text()
-
             if errors:
-                for message in errors[:6]:
-                    status.append("✖ ", style="bold red")
-                    status.append(message + "\n")
-                if len(errors) > 6:
-                    status.append(f"{len(errors) - 6} more problems\n", style="dim")
-                hint = Text(
-                    "Fix the highlighted fields to see the preview.", style="dim italic"
+                self._show_message("Cannot save", "\n".join(errors[:10]))
+                return
+            path = await self.file_picker.save_file(
+                dialog_title="Save layout (JSON file)",
+                file_name=self._suggest_save_name(),
+                initial_directory=self._picker_start_dir(),
+                file_type=ft.FilePickerFileType.CUSTOM,
+                allowed_extensions=["json"],
+            )
+            if not path:
+                return
+            if not path.lower().endswith(".json"):
+                path += ".json"
+            if os.path.exists(path) and path != self.layout_path:
+                self._confirm_overwrite(
+                    [os.path.basename(path)],
+                    lambda ok: ok and self._write_layout(params, path),
                 )
-                network.update(hint)
-                hview.update(hint)
-                cview.update(hint)
             else:
-                layers = params["layers"]
-                weights = sum(
-                    layers[i] * (layers[i - 1] + 1) for i in range(1, len(layers))
-                )
-                kib = estimate_float_bytes(layers) / 1024
-                origin = (
-                    "chosen by you" if self.loss_choice != "auto" else "recommended"
-                )
-                status.append("✔ ", style="bold green")
-                status.append(
-                    "Ready: Ctrl+G generate, Ctrl+O open, Ctrl+S save, Ctrl+Q quit\n"
-                )
-                status.append(f"Loss: {params['loss']} ({origin})\n")
-                status.append(f"{' → '.join(str(n) for n in layers)}\n")
-                status.append(
-                    f"{weights:,} weights, about {kib:,.1f} KiB of float data\n"
-                )
-                for warning in params["warnings"]:
-                    status.append("⚠ ", style="bold yellow")
-                    status.append(warning + "\n")
+                self._write_layout(params, path)
 
-                network.update(render_network(layers, params["activations"]))
+        def _write_layout(self, params, path):
+            """Write layout parameters to a JSON file."""
+            data = layout_to_dict(
+                params["layers"],
+                params["activations"],
+                params["learning_rates"],
+                params["momentums"],
+                self.task_name,
+                None if self.loss_choice == "auto" else self.loss_choice,
+                params["lr_decay"],
+                params["lr_multiplier"],
+            )
+            try:
+                os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+                save_layout_file(path, data)
+            except OSError as exc:
+                self._show_message("Could not save layout", str(exc))
+                return
+            self.layout_path = path
+            self._show_message("Layout saved", f"Saved to:\n{path}")
+
+        def _on_generate(self, e):
+            """Validate inputs and generate C layout files."""
+            self._sync_from_controls()
+            params, errors = self.collect()
+            if errors:
+                self._show_message("Fix the highlighted fields", "\n".join(errors[:10]))
+                return
+            outdir = (
+                self.output_dir_field.value.strip() if self.output_dir_field else "."
+            ) or "."
+            existing = [
+                name
+                for name in (MLP_HEADER_NAME, MLP_SOURCE_NAME)
+                if os.path.exists(os.path.join(outdir, name))
+            ]
+            if existing and not self.overwrite_default:
+                self._confirm_overwrite(
+                    existing,
+                    lambda ok: (
+                        ok and self._finish_generate(params, outdir, overwrite=True)
+                    ),
+                )
+            else:
+                self._finish_generate(params, outdir, overwrite=bool(existing))
+
+        def _finish_generate(self, params, outdir, overwrite=False):
+            """Write generated files and show the result."""
+            try:
+                os.makedirs(outdir, exist_ok=True)
                 header, source = render_files(
-                    layers,
+                    params["layers"],
                     params["activations"],
                     params["learning_rates"],
                     params["momentums"],
@@ -2078,86 +2126,48 @@ if TEXTUAL_AVAILABLE:
                     params["lr_decay"],
                     params["lr_multiplier"],
                 )
-                dark = getattr(getattr(self, "current_theme", None), "dark", True)
-                theme = "monokai" if dark else "default"
-                background = self.get_css_variables().get("background", "#121212")
-                header_preview = clang_format_text(header, MLP_HEADER_NAME)
-                source_preview = clang_format_text(source, MLP_SOURCE_NAME)
-                hview.update(
-                    Syntax(
-                        header_preview,
-                        "c",
-                        theme=theme,
-                        line_numbers=True,
-                        background_color=background,
-                    )
-                )
-                cview.update(
-                    Syntax(
-                        source_preview,
-                        "c",
-                        theme=theme,
-                        line_numbers=True,
-                        background_color=background,
-                    )
-                )
+                messages = write_outputs(outdir, header, source, overwrite=overwrite)
+            except OSError as exc:
+                self._show_message("Could not write files", str(exc))
+                return
+            absdir = os.path.abspath(outdir)
+            report = [f"Written to {absdir}", ""] + messages
+            self._show_result_dialog(report)
+            # Also print to console for parity with CLI usage.
+            print("MLP Layout Generator (.h/.c)")
+            print(f"Output directory: {absdir}")
+            for m in messages:
+                print(m)
 
-            if self.has_clang_format:
-                status.append(
-                    "clang-format found: files are formatted when written.", style="dim"
-                )
-            else:
-                status.append(
-                    "clang-format not found: files are written unformatted.",
-                    style="dim",
-                )
-            self.query_one("#status", Static).update(status)
+    # --------------------------------------------------------------------------
+    # Entrypoint for the Flet UI
+    # --------------------------------------------------------------------------
+
+    def run_flet(args, loaded=None):
+        """Launch the Flet UI application."""
+        def main(page: ft.Page):
+            """Create the app for the Flet page session."""
+            app = MlpLayoutFletApp(page, args, loaded)
+            app.build()
+
+        ft.run(main)
 
 
-# -----------------------------------------------------------------------------
+# ------------------------------------------------------------------------------
 # Entrypoints
-# -----------------------------------------------------------------------------
+# ------------------------------------------------------------------------------
 
 
-def run_tui(args, loaded=None):
-    app = MlpLayoutApp(
-        task=args.task,
-        loss=args.loss,
-        lr_decay=args.lr_decay,
-        lr_multiplier=args.lr_multiplier,
-        output_dir=args.output_dir,
-        overwrite=args.overwrite,
-        initial=loaded,
-        layout_path=args.load,
-        save_default=args.save,
-    )
-    app.run()
-    if app.last_messages:
-        print("MLP Layout Generator (.h/.c)")
-        print(f"Output directory: {app.last_outdir}")
-        for message in app.last_messages:
-            print(message)
-        print("\nNext steps (C):")
-        for line in NEXT_STEPS_C:
-            print(line)
-    if app.exit_message:
-        print(app.exit_message)
-
-
-def tui_available(fallback="the text wizard"):
-    """True when the interactive UI can run; otherwise explain and fall back."""
-    if not (sys.stdin.isatty() and sys.stdout.isatty()):
-        return False
-    if not TEXTUAL_AVAILABLE:
-        print(
-            "Tip: 'pip install -r requirements.txt' enables the interactive UI. "
-            f"Using {fallback}.\n"
-        )
+def flet_available(fallback="the text wizard"):
+    """Report Flet availability and print a fallback hint."""
+    if not FLET_AVAILABLE:
+        print(f"Tip: 'pip install flet' enables the Flet UI. Using {fallback}.\n")
         return False
     return True
 
 
 def _positive_float(text):
+    """Parse a positive finite float for argparse."""
     try:
         value = float(text)
     except ValueError as exc:
@@ -2168,10 +2178,11 @@ def _positive_float(text):
 
 
 def main():
+    """Parse CLI arguments and generate or launch the layout tool."""
     parser = argparse.ArgumentParser(
         description=(
             "Generate mlp_layout.h/.c (beginner-friendly). Without --layers, opens an interactive "
-            "terminal UI (needs Textual) or, with --cli, a text setup wizard."
+            "Flet UI (needs Flet) or, with --cli, a text setup wizard."
         )
     )
     parser.add_argument(
@@ -2214,21 +2225,12 @@ def main():
     parser.add_argument(
         "--load",
         metavar="FILE",
-        help=(
-            "Read the network parameters from a JSON file (see --save). Opens the "
-            "interactive UI with them, or generates the C files directly when no "
-            "UI is available. --task, --loss, --lr-decay and --lr-multiplier "
-            "override the file."
-        ),
+        help="Read network parameters from a JSON file (see --save).",
     )
     parser.add_argument(
         "--save",
         metavar="FILE",
-        help=(
-            "Write the network parameters to a JSON file when generating from the "
-            "command line or the text wizard. The interactive UI has a Save "
-            "button; with --save it suggests this path."
-        ),
+        help="Write network parameters to a JSON file when generating from CLI.",
     )
     parser.add_argument(
         "--manual",
@@ -2238,7 +2240,7 @@ def main():
     parser.add_argument(
         "--cli",
         action="store_true",
-        help="Use the text wizard instead of the interactive terminal UI",
+        help="Use the text wizard instead of the Flet UI",
     )
     parser.add_argument(
         "--output-dir",
@@ -2265,7 +2267,6 @@ def main():
             loaded = load_layout_file(args.load)
         except ValueError as exc:
             parser.error(str(exc))
-        # Options given explicitly on the command line win over the file.
         if args.task is not None:
             loaded["task"] = args.task
         if args.loss is not None:
@@ -2290,14 +2291,14 @@ def main():
         not args.layers
         and not args.manual
         and not args.cli
-        and tui_available("the layout file" if loaded else "the text wizard")
+        and flet_available("the layout file" if loaded else "the text wizard")
     ):
         if loaded:
             try:
                 check_ui_limits(loaded)
             except ValueError as exc:
                 parser.error(f"{args.load}: {exc}")
-        run_tui(args, loaded)
+        run_flet(args, loaded)
         return
 
     print("MLP Layout Generator (.h/.c)")
@@ -2407,10 +2408,6 @@ def main():
         args.output_dir, header, source, overwrite=args.overwrite
     ):
         print(message)
-
-    print("\nNext steps (C):")
-    for line in NEXT_STEPS_C:
-        print(line)
 
 
 if __name__ == "__main__":
