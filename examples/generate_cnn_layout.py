@@ -400,6 +400,9 @@ def build_plan(
             lr = _coerce_float(spec.get("lr"))
             if lr is None or lr < 0:
                 raise ValueError(f"{name}: learning rate must be finite and >= 0.")
+            lr_base = _coerce_float(spec.get("lr_base", lr))
+            if lr_base is None or lr_base < 0:
+                raise ValueError(f"{name}: LR base must be finite and >= 0.")
             stage_momentum = _coerce_float(spec.get("momentum", base_momentum))
             if stage_momentum is None or not 0 <= stage_momentum < 1:
                 raise ValueError(f"{name}: momentum must be finite and in [0, 1).")
@@ -425,6 +428,7 @@ def build_plan(
                 "pw": pw,
                 "af": af,
                 "lr": lr,
+                "lr_base": lr_base,
                 "momentum": stage_momentum,
                 "lr_decay": stage_decay,
                 "lr_multiplier": stage_multiplier,
@@ -492,6 +496,9 @@ def build_plan(
         lr = _coerce_float(item[2])
         if lr is None or lr < 0:
             raise ValueError(f"{where}: learning rate must be finite and >= 0.")
+        lr_base = _coerce_float(item[4]) if len(item) > 4 else lr
+        if lr_base is None or lr_base < 0:
+            raise ValueError(f"{where}: LR base must be finite and >= 0.")
         mom = _coerce_float(item[3]) if len(item) > 3 else base_momentum
         if mom is None or not 0 <= mom < 1:
             raise ValueError(f"{where}: momentum must be finite and in [0, 1).")
@@ -502,6 +509,7 @@ def build_plan(
                 "in_len": dense_in,
                 "af": af,
                 "lr": lr,
+                "lr_base": lr_base,
                 "momentum": mom,
                 "af_args_init": af_args_init,
                 "af_args_len": af_args_len,
@@ -606,31 +614,56 @@ def plan_warnings(input_shape, stages, dense):
 
 
 def render_cnn_network_flet(input_shape, stages, dense):
-    """Build Flet controls for the CNN flow diagram."""
-    rows = []
+    """Build a horizontally scrolling CNN topology bar with two rows per layer."""
     c_in, h_in, w_in = input_shape
 
-    def line(prefix, name, shape, detail, name_color, shape_color=ft.Colors.WHITE):
-        return ft.Row(
-            [
-                ft.Text(prefix, color=ft.Colors.GREY_500, font_family="DejaVu Sans Mono", size=13),
-                ft.Text(name, color=name_color, weight=ft.FontWeight.BOLD, font_family="DejaVu Sans Mono", size=13),
-                ft.Text(f"  {shape}", color=shape_color, weight=ft.FontWeight.BOLD, font_family="DejaVu Sans Mono", size=13),
-                ft.Text(f"   {detail}", color=ft.Colors.GREY_400, font_family="DejaVu Sans Mono", size=12),
-            ],
-            spacing=0,
-            wrap=True,
+    def block(title, shape, detail, color):
+        return ft.Container(
+            content=ft.Column(
+                [
+                    ft.Row(
+                        [
+                            ft.Text(
+                                title,
+                                color=color,
+                                weight=ft.FontWeight.BOLD,
+                                font_family="DejaVu Sans Mono",
+                                size=12,
+                            ),
+                            ft.Text(
+                                f"  {shape}",
+                                color=ft.Colors.WHITE,
+                                weight=ft.FontWeight.BOLD,
+                                font_family="DejaVu Sans Mono",
+                                size=12,
+                            ),
+                        ],
+                        spacing=4,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    ),
+                    ft.Text(
+                        detail,
+                        color=ft.Colors.GREY_400,
+                        font_family="DejaVu Sans Mono",
+                        size=11,
+                    ),
+                ],
+                spacing=2,
+            ),
+            width=230,
+            padding=8,
+            border=ft.Border.all(1, ft.Colors.GREY_700),
+            border_radius=6,
         )
 
-    rows.append(
-        ft.Row(
-            [
-                ft.Text("INPUT", color=ft.Colors.GREEN_400, weight=ft.FontWeight.BOLD, font_family="DejaVu Sans Mono", size=13),
-                ft.Text(f"  {c_in}x{h_in}x{w_in}", color=ft.Colors.GREEN_400, weight=ft.FontWeight.BOLD, font_family="DejaVu Sans Mono", size=13),
-            ],
-            spacing=0,
+    blocks = [
+        block(
+            "INPUT",
+            f"{c_in}x{h_in}x{w_in}",
+            "input tensor",
+            ft.Colors.GREEN_400,
         )
-    )
+    ]
 
     for stage in stages:
         out_c, out_h, out_w = stage["out_shape"]
@@ -638,23 +671,40 @@ def render_cnn_network_flet(input_shape, stages, dense):
         if stage["kind"] == "conv":
             pad = "same" if stage["ph"] == stage["kh"] // 2 else "valid"
             detail = (
-                f"conv {stage['kh']}x{stage['kw']}, stride "
+                f"{stage['kh']}x{stage['kw']} conv, stride "
                 f"{stage['sh']}x{stage['sw']}, pad {pad}, "
                 f"{stage['af']}, lr {stage['lr']}"
             )
-            rows.append(line("  ───▶ ", stage["name"], shape, detail, ft.Colors.CYAN_400))
+            color = ft.Colors.CYAN_400
         else:
-            detail = f"max pool {stage['kh']}x{stage['kw']}, stride {stage['sh']}x{stage['sw']}"
-            rows.append(line("  ───▶ ", stage["name"], shape, detail, ft.Colors.YELLOW_400))
+            detail = (
+                f"max pool {stage['kh']}x{stage['kw']}, "
+                f"stride {stage['sh']}x{stage['sw']}"
+            )
+            color = ft.Colors.YELLOW_400
+        blocks.append(block(stage["name"], shape, detail, color))
 
     last = len(dense) - 1
     for n, layer in enumerate(dense):
-        label = "OUTPUT" if n == last else f"DENSE{n}"
+        label = "OUTPUT" if n == last else f"HIDDEN {n + 1}"
         color = ft.Colors.PURPLE_300 if n == last else ft.Colors.GREEN_400
-        detail = f"dense {layer['in_len']} -> {layer['neurons']}, {layer['af']}, lr {layer['lr']}"
-        rows.append(line("  ───▶ ", label, str(layer["neurons"]), detail, color))
+        detail = (
+            f"{layer['in_len']} -> {layer['neurons']}, {layer['af']}, lr {layer['lr']}"
+        )
+        blocks.append(block(label, str(layer["neurons"]), detail, color))
 
-    return ft.Column(rows, spacing=4, tight=True)
+    controls = []
+    for index, item in enumerate(blocks):
+        controls.append(item)
+        if index < len(blocks) - 1:
+            controls.append(ft.Text("›", color=ft.Colors.GREY_500, size=20))
+
+    return ft.Row(
+        controls,
+        spacing=6,
+        scroll=ft.ScrollMode.AUTO,
+        vertical_alignment=ft.CrossAxisAlignment.START,
+    )
 
 
 def prompt_easy():
@@ -837,6 +887,7 @@ def generate_source(input_shape, stages, dense, date, lr_decay, lr_multiplier):
             f"static float {name}_AF_ARGS[{layer['af_args_len']}] = {layer['af_args_init']};"
         )
         lines.append(f"static float {name}_LR = {layer['lr']}f;")
+        lines.append(f"static float {name}_LR_BASE = {layer['lr_base']}f;")
         lines.append(f"static float {name}_MOMENTUM = {layer['momentum']}f;")
         lines.append(f"static const g_act_func_type_t {name}_AF_TYPE = {layer['af']};")
         lines.append(f"static g_neuron_t {name}_NEURONS[{layer['neurons']}] = {{0}};")
@@ -949,7 +1000,7 @@ def generate_source(input_shape, stages, dense, date, lr_decay, lr_multiplier):
             lines.append(f"    {target}.af_args.ptr = {name}_AF_ARGS;")
             lines.append(f"    {target}.af_args.len = SIZEOF({name}_AF_ARGS);")
             lines.append(f"    {target}.lr = {stage['lr']}f;")
-            lines.append(f"    {target}.lr_base = {stage['lr']}f;")
+            lines.append(f"    {target}.lr_base = {stage['lr_base']}f;")
             lines.append(f"    {target}.momentum = {stage['momentum']}f;")
             lines.append(f"    {target}.lr_decay = {stage['lr_decay']}f;")
             lines.append(f"    {target}.lr_multiplier = {stage['lr_multiplier']}f;")
@@ -1033,7 +1084,7 @@ def generate_source(input_shape, stages, dense, date, lr_decay, lr_multiplier):
         lines.append(f"    PAGE[{d_n}].de_dy.ptr = {name}_dE_dY;")
         lines.append(f"    PAGE[{d_n}].de_dy.len = SIZEOF({name}_dE_dY);")
         lines.append(f"    PAGE[{d_n}].lr = {name}_LR;")
-        lines.append(f"    PAGE[{d_n}].lr_base = {name}_LR;")
+        lines.append(f"    PAGE[{d_n}].lr_base = {name}_LR_BASE;")
         lines.append(f"    PAGE[{d_n}].momentum = {name}_MOMENTUM;")
         lines.append(f"    PAGE[{d_n}].mse = 0.0f;")
         lines.append(f"    PAGE[{d_n}].af_type = {name}_AF_TYPE;")
@@ -1206,6 +1257,7 @@ def clang_format_text(text, filename):
 def write_outputs(output_dir, header, source, overwrite=False):
     """Write cnn_layout.h/.c into output_dir. Returns the status lines to show."""
     messages = []
+    os.makedirs(output_dir, exist_ok=True)
     for filename, text, kind in (
         (CNN_HEADER_NAME, header, "Header"),
         (CNN_SOURCE_NAME, source, "Source"),
@@ -1380,7 +1432,13 @@ def _json_pair(value, name, min_value=1, example="[3, 3]"):
     return tuple(pair)
 
 
-def _stage_from_json(item, label):
+def _stage_from_json(
+    item,
+    label,
+    default_momentum=0.0,
+    default_lr_decay=1.0,
+    default_lr_multiplier=1.0,
+):
     if not isinstance(item, dict):
         raise TypeError(f"{label} must be an object.")
     kind = str(item.get("kind", "")).strip().lower()
@@ -1416,6 +1474,20 @@ def _stage_from_json(item, label):
         lr = _json_float(item.get("learning_rate", 0.002))
         if lr is None or lr < 0:
             raise ValueError(f'{label}: "learning_rate" must be a number >= 0.')
+        lr_base = _json_float(item.get("lr_base", lr))
+        if lr_base is None or lr_base < 0:
+            raise ValueError(f'{label}: "lr_base" must be a number >= 0.')
+        momentum = _json_float(item.get("momentum", default_momentum))
+        if momentum is None or not 0 <= momentum < 1:
+            raise ValueError(
+                f'{label}: "momentum" must be a number from 0 up to (not including) 1.'
+            )
+        lr_decay = _json_float(item.get("lr_decay", default_lr_decay))
+        if lr_decay is None or lr_decay <= 0:
+            raise ValueError(f'{label}: "lr_decay" must be a number > 0.')
+        lr_multiplier = _json_float(item.get("lr_multiplier", default_lr_multiplier))
+        if lr_multiplier is None or lr_multiplier <= 0:
+            raise ValueError(f'{label}: "lr_multiplier" must be a number > 0.')
         return {
             "kind": "conv",
             "out_c": filters,
@@ -1424,6 +1496,10 @@ def _stage_from_json(item, label):
             "p": p,
             "af": af,
             "lr": lr,
+            "lr_base": lr_base,
+            "momentum": momentum,
+            "lr_decay": lr_decay,
+            "lr_multiplier": lr_multiplier,
         }
     if kind == "pool":
         k = _json_pair(
@@ -1454,11 +1530,31 @@ def layout_from_dict(data):
     if any(d is None or d < 1 for d in dims):
         raise ValueError('"input_shape" must contain whole numbers >= 1.')
 
+    training = _read_training_keys(
+        data,
+        [
+            (
+                "momentum",
+                0.0,
+                lambda v: 0 <= v < 1,
+                "a number from 0 up to (not including) 1",
+            ),
+            ("lr_decay", 1.0, lambda v: v > 0, "a number > 0"),
+            ("lr_multiplier", 1.0, lambda v: v > 0, "a number > 0"),
+        ],
+    )
+
     raw_stages = data.get("cnn_stages")
     if not isinstance(raw_stages, list) or not raw_stages:
         raise ValueError('"cnn_stages" must be a non-empty list of conv / pool stages.')
     stages = [
-        _stage_from_json(item, f'"cnn_stages" entry {i}')
+        _stage_from_json(
+            item,
+            f'"cnn_stages" entry {i}',
+            default_momentum=training["momentum"],
+            default_lr_decay=training["lr_decay"],
+            default_lr_multiplier=training["lr_multiplier"],
+        )
         for i, item in enumerate(raw_stages, 1)
     ]
 
@@ -1486,21 +1582,16 @@ def layout_from_dict(data):
         lr = _json_float(item.get("learning_rate", default_lr))
         if lr is None or lr < 0:
             raise ValueError(f'{label}: "learning_rate" must be a number >= 0.')
-        dense.append((neurons, af, lr))
+        momentum = _json_float(item.get("momentum", training["momentum"]))
+        if momentum is None or not 0 <= momentum < 1:
+            raise ValueError(
+                f'{label}: "momentum" must be a number from 0 up to (not including) 1.'
+            )
+        lr_base = _json_float(item.get("lr_base", lr))
+        if lr_base is None or lr_base < 0:
+            raise ValueError(f'{label}: "lr_base" must be a number >= 0.')
+        dense.append((neurons, af, lr, momentum, lr_base))
 
-    training = _read_training_keys(
-        data,
-        [
-            (
-                "momentum",
-                0.0,
-                lambda v: 0 <= v < 1,
-                "a number from 0 up to (not including) 1",
-            ),
-            ("lr_decay", 1.0, lambda v: v > 0, "a number > 0"),
-            ("lr_multiplier", 1.0, lambda v: v > 0, "a number > 0"),
-        ],
-    )
     return {
         "input_shape": tuple(dims),
         "cnn_stages": stages,
@@ -1536,20 +1627,30 @@ def layout_to_dict(
                     "padding": _padding_name(s["p"], s["k"]),
                     "activation": str(s["af"]).upper(),
                     "learning_rate": float(s["lr"]),
+                    "lr_base": float(s.get("lr_base", s["lr"])),
+                    "momentum": float(s.get("momentum", momentum)),
+                    "lr_decay": float(s.get("lr_decay", lr_decay)),
+                    "lr_multiplier": float(s.get("lr_multiplier", lr_multiplier)),
                 }
             )
         else:
             stages.append(
                 {"kind": "pool", "kernel": list(s["k"]), "stride": list(s["s"])}
             )
-    dense = [
-        {
-            "neurons": int(item[0]),
-            "activation": str(item[1]).upper(),
-            "learning_rate": float(item[2]),
-        }
-        for item in dense_layers
-    ]
+    dense = []
+    for item in dense_layers:
+        lr = float(item[2])
+        layer_momentum = float(item[3]) if len(item) > 3 else float(momentum)
+        layer_lr_base = float(item[4]) if len(item) > 4 else lr
+        dense.append(
+            {
+                "neurons": int(item[0]),
+                "activation": str(item[1]).upper(),
+                "learning_rate": lr,
+                "momentum": layer_momentum,
+                "lr_base": layer_lr_base,
+            }
+        )
     return {
         "type": LAYOUT_FILE_TYPE,
         "version": LAYOUT_FILE_VERSION,
@@ -1560,7 +1661,6 @@ def layout_to_dict(
         "lr_decay": float(lr_decay),
         "lr_multiplier": float(lr_multiplier),
     }
-
 
 
 # ------------------------------------------------------------------------------
@@ -1661,6 +1761,39 @@ def _with_current(options, current):
     return values
 
 
+# Height of the drawn outline of every TextField and Dropdown in the UI.
+FIELD_H = 40
+# A Dropdown's `height` also covers the 8 px the floating label takes, so its
+# outline is `height - 8`. Use this for its box and for the tree row slots.
+FIELD_BOX_H = FIELD_H + 8
+
+
+def make_text_field(**kwargs):
+    """TextField whose outline is FIELD_H high, like make_dropdown().
+
+    Both controls get the same FIELD_BOX_H box, so their outlines line up
+    when they sit side by side (top row) and not only inside the tree slots.
+
+    A dense TextField is only as tall as its content, and `height` /
+    `size_constraints` do not change the drawn outline. Give it an invisible
+    suffix with a minimum height of FIELD_H instead: the input decorator can
+    never be shorter than its suffix. The suffix has no minimum width, so it
+    takes no room from the text.
+    """
+    return ft.TextField(
+        dense=True,
+        height=FIELD_BOX_H,
+        suffix_icon=ft.Container(width=0, height=0),
+        suffix_icon_size_constraints=ft.BoxConstraints(min_width=0, min_height=FIELD_H),
+        **kwargs,
+    )
+
+
+def make_dropdown(**kwargs):
+    """Dropdown whose outline is FIELD_H high (box FIELD_BOX_H)."""
+    return ft.Dropdown(dense=True, height=FIELD_BOX_H, **kwargs)
+
+
 def highlight_c_code(code):
     """Return Flet TextSpans for simple C syntax highlighting."""
     import re
@@ -1676,16 +1809,52 @@ def highlight_c_code(code):
         "text": "#F6F3E8",
     }
     keywords = {
-        "if", "else", "for", "while", "do", "return", "switch", "case",
-        "break", "continue", "default", "goto", "sizeof", "typedef", "struct",
-        "enum", "union", "const", "static", "extern", "void", "unsigned",
+        "if",
+        "else",
+        "for",
+        "while",
+        "do",
+        "return",
+        "switch",
+        "case",
+        "break",
+        "continue",
+        "default",
+        "goto",
+        "sizeof",
+        "typedef",
+        "struct",
+        "enum",
+        "union",
+        "const",
+        "static",
+        "extern",
+        "void",
+        "unsigned",
         "signed",
     }
     types = {
-        "int", "float", "double", "char", "long", "short", "size_t", "bool",
-        "g_cnn_t", "g_conv_t", "g_pool_t", "g_cnn_stage_t", "g_pages_t",
-        "g_page_t", "g_layer_t", "g_neurons_t", "g_neuron_t", "g_act_func_type_t",
-        "f_vector_t", "f_tensor_t", "cnn_layout_t",
+        "int",
+        "float",
+        "double",
+        "char",
+        "long",
+        "short",
+        "size_t",
+        "bool",
+        "g_cnn_t",
+        "g_conv_t",
+        "g_pool_t",
+        "g_cnn_stage_t",
+        "g_pages_t",
+        "g_page_t",
+        "g_layer_t",
+        "g_neurons_t",
+        "g_neuron_t",
+        "g_act_func_type_t",
+        "f_vector_t",
+        "f_tensor_t",
+        "cnn_layout_t",
     }
 
     token_re = re.compile(
@@ -1731,6 +1900,7 @@ def highlight_c_code(code):
         )
     return spans
 
+
 # ------------------------------------------------------------------------------
 # Flet UI
 # ------------------------------------------------------------------------------
@@ -1752,6 +1922,8 @@ if FLET_AVAILABLE:
             self.classes_text = "3"
             self.stages = self._stage_rows_from_specs(preset["cnn_stages"])
             self.dense_rows = self._dense_rows_from_specs(preset["dense_layers"])
+            self.expanded_stage_indices = set()
+            self.expanded_dense_indices = set()
             self.momentum_text = str(preset["momentum"])
             self.lr_decay_text = str(preset["lr_decay"])
             self.lr_mult_text = str(preset["lr_multiplier"])
@@ -1761,8 +1933,12 @@ if FLET_AVAILABLE:
             if loaded:
                 self._adopt(loaded)
 
-            self.layout_path = os.path.abspath(args.load) if getattr(args, "load", None) else None
-            self.save_default = os.path.abspath(args.save) if getattr(args, "save", None) else None
+            self.layout_path = (
+                os.path.abspath(args.load) if getattr(args, "load", None) else None
+            )
+            self.save_default = (
+                os.path.abspath(args.save) if getattr(args, "save", None) else None
+            )
 
             # control refs
             self.stage_rows_column = None
@@ -1786,7 +1962,11 @@ if FLET_AVAILABLE:
 
         @staticmethod
         def _padding_mode(padding, kernel):
-            return "same" if tuple(padding) == (kernel[0] // 2, kernel[1] // 2) else "valid"
+            return (
+                "same"
+                if tuple(padding) == (kernel[0] // 2, kernel[1] // 2)
+                else "valid"
+            )
 
         @classmethod
         def _stage_rows_from_specs(cls, specs):
@@ -1795,22 +1975,51 @@ if FLET_AVAILABLE:
                 k = spec["k"]
                 s = spec["s"]
                 if spec["kind"] == "conv":
-                    rows.append({
-                        "kind": "conv",
-                        "out_c": str(spec["out_c"]),
-                        "k": f"{k[0]}x{k[1]}",
-                        "s": f"{s[0]}x{s[1]}",
-                        "p": cls._padding_mode(spec.get("p", (k[0] // 2, k[1] // 2)), k),
-                        "af": str(spec["af"]).upper(),
-                        "lr": str(spec["lr"]),
-                    })
+                    rows.append(
+                        {
+                            "kind": "conv",
+                            "out_c": str(spec["out_c"]),
+                            "k": f"{k[0]}x{k[1]}",
+                            "s": f"{s[0]}x{s[1]}",
+                            "p": cls._padding_mode(
+                                spec.get("p", (k[0] // 2, k[1] // 2)), k
+                            ),
+                            "af": str(spec["af"]).upper(),
+                            "lr": str(spec["lr"]),
+                            "lr_base": (
+                                str(spec["lr_base"]) if "lr_base" in spec else ""
+                            ),
+                            "momentum": (
+                                str(spec["momentum"]) if "momentum" in spec else ""
+                            ),
+                            "lr_decay": (
+                                str(spec["lr_decay"]) if "lr_decay" in spec else ""
+                            ),
+                            "lr_multiplier": (
+                                str(spec["lr_multiplier"])
+                                if "lr_multiplier" in spec
+                                else ""
+                            ),
+                        }
+                    )
                 else:
-                    rows.append({"kind": "pool", "k": f"{k[0]}x{k[1]}", "s": f"{s[0]}x{s[1]}"})
+                    rows.append(
+                        {"kind": "pool", "k": f"{k[0]}x{k[1]}", "s": f"{s[0]}x{s[1]}"}
+                    )
             return rows
 
         @staticmethod
         def _dense_rows_from_specs(dense):
-            return [{"neurons": str(item[0]), "act": str(item[1]).upper(), "lr": str(item[2])} for item in dense]
+            return [
+                {
+                    "neurons": str(item[0]),
+                    "act": str(item[1]).upper(),
+                    "lr": str(item[2]),
+                    "momentum": str(item[3]) if len(item) > 3 else "",
+                    "lr_base": str(item[4]) if len(item) > 4 else "",
+                }
+                for item in dense
+            ]
 
         def _adopt(self, data):
             channels, height, width = data["input_shape"]
@@ -1829,12 +2038,30 @@ if FLET_AVAILABLE:
         @staticmethod
         def _new_stage(kind):
             if kind == "conv":
-                return {"kind": "conv", "out_c": "4", "k": "3x3", "s": "1x1", "p": "same", "af": "GELU", "lr": "0.002"}
+                return {
+                    "kind": "conv",
+                    "out_c": "4",
+                    "k": "3x3",
+                    "s": "1x1",
+                    "p": "same",
+                    "af": "GELU",
+                    "lr": "0.002",
+                    "lr_base": "",
+                    "momentum": "",
+                    "lr_decay": "",
+                    "lr_multiplier": "",
+                }
             return {"kind": "pool", "k": "2x2", "s": "2x2"}
 
         @staticmethod
         def _new_dense():
-            return {"neurons": "16", "act": "GELU", "lr": "0.005"}
+            return {
+                "neurons": "16",
+                "act": "GELU",
+                "lr": "0.005",
+                "momentum": "",
+                "lr_base": "",
+            }
 
         # ---- build ----
 
@@ -1843,197 +2070,658 @@ if FLET_AVAILABLE:
             self.page.theme_mode = ft.ThemeMode.DARK
             self.page.padding = 10
             try:
-                self.page.window.width = 1400
+                self.page.window.width = 1440
                 self.page.window.height = 900
                 self.page.window.update()
             except AttributeError:
-                self.page.window_width = 1400
+                self.page.window_width = 1440
                 self.page.window_height = 900
 
             self.file_picker = ft.FilePicker()
             self.page.services.append(self.file_picker)
 
-            header = ft.Column([
-                ft.Text("CNN layout generator", size=20, weight=ft.FontWeight.BOLD),
-                ft.Text("writes cnn_layout.h and cnn_layout.c", size=12, color=ft.Colors.GREY_500),
-            ], spacing=0)
-
-            self.image_type_dd = ft.Dropdown(
-                label="Image type", value=self.image_type, width=140,
-                options=[ft.dropdown.Option("grayscale", "Grayscale"), ft.dropdown.Option("color", "Color")],
-                on_select=lambda e: self._set_and_preview("image_type", e.control.value),
+            header = ft.Column(
+                [
+                    ft.Text("CNN layout generator", size=20, weight=ft.FontWeight.BOLD),
+                    ft.Text(
+                        "writes cnn_layout.h and cnn_layout.c",
+                        size=12,
+                        color=ft.Colors.GREY_500,
+                    ),
+                ],
+                spacing=0,
             )
-            self.image_h_field = ft.TextField(label="Height", value=self.image_h, width=90, on_change=self._on_simple_change)
-            self.image_w_field = ft.TextField(label="Width", value=self.image_w, width=90, on_change=self._on_simple_change)
-            self.classes_field = ft.TextField(label="Classes", value=self.classes_text, width=90, on_change=self._on_simple_change)
-            self.momentum_field = ft.TextField(label="Momentum", value=self.momentum_text, width=110, on_change=self._on_simple_change)
-            self.lr_decay_field = ft.TextField(label="LR decay", value=self.lr_decay_text, width=110, on_change=self._on_simple_change)
-            self.lr_mult_field = ft.TextField(label="LR multiplier", value=self.lr_mult_text, width=110, on_change=self._on_simple_change)
 
-            top_row = ft.Row([
-                self.image_type_dd, self.image_h_field, self.image_w_field, self.classes_field,
-                self.momentum_field, self.lr_decay_field, self.lr_mult_field,
-            ], spacing=10, wrap=True)
+            self.image_type_dd = make_dropdown(
+                label="Image type",
+                value=self.image_type,
+                width=140,
+                options=[
+                    ft.dropdown.Option("grayscale", "Grayscale"),
+                    ft.dropdown.Option("color", "Color"),
+                ],
+                on_select=lambda e: self._set_and_preview(
+                    "image_type", e.control.value
+                ),
+            )
+            self.image_h_field = make_text_field(
+                label="Height",
+                value=self.image_h,
+                width=90,
+                on_change=self._on_simple_change,
+            )
+            self.image_w_field = make_text_field(
+                label="Width",
+                value=self.image_w,
+                width=90,
+                on_change=self._on_simple_change,
+            )
+            self.classes_field = make_text_field(
+                label="Classes",
+                value=self.classes_text,
+                width=90,
+                on_change=self._on_simple_change,
+            )
+            self.momentum_field = make_text_field(
+                label="Momentum",
+                value=self.momentum_text,
+                width=110,
+                on_change=self._on_simple_change,
+            )
+            self.lr_decay_field = make_text_field(
+                label="LR decay",
+                value=self.lr_decay_text,
+                width=110,
+                on_change=self._on_simple_change,
+            )
+            self.lr_mult_field = make_text_field(
+                label="LR multiplier",
+                value=self.lr_mult_text,
+                width=110,
+                on_change=self._on_simple_change,
+            )
 
-            self.stage_rows_column = ft.Column(spacing=4, scroll=ft.ScrollMode.AUTO)
-            self.dense_rows_column = ft.Column(spacing=4, scroll=ft.ScrollMode.AUTO)
+            top_row = ft.Row(
+                [
+                    self.image_type_dd,
+                    self.image_h_field,
+                    self.image_w_field,
+                    self.classes_field,
+                    self.momentum_field,
+                    self.lr_decay_field,
+                    self.lr_mult_field,
+                ],
+                spacing=10,
+                wrap=True,
+            )
+
+            self.stage_rows_column = ft.Column(
+                spacing=4, scroll=ft.ScrollMode.AUTO, expand=True
+            )
+            self.dense_rows_column = ft.Column(
+                spacing=4, scroll=ft.ScrollMode.AUTO, expand=True
+            )
             self.status_text = ft.Text("", size=13, font_family=MONO)
 
-            stage_header = ft.Row([
-                ft.Text("Stage", width=70, size=12, color=ft.Colors.GREY_500),
-                ft.Text("Filters", width=70, size=12, color=ft.Colors.GREY_500),
-                ft.Text("Kernel", width=80, size=12, color=ft.Colors.GREY_500),
-                ft.Text("Stride", width=80, size=12, color=ft.Colors.GREY_500),
-                ft.Text("Padding", width=90, size=12, color=ft.Colors.GREY_500),
-                ft.Text("Activation", width=150, size=12, color=ft.Colors.GREY_500),
-                ft.Text("LR", width=90, size=12, color=ft.Colors.GREY_500),
-                ft.Text("", width=40),
-            ], spacing=6)
-
-            dense_header = ft.Row([
-                ft.Text("Layer", width=80, size=12, color=ft.Colors.GREY_500),
-                ft.Text("Neurons", width=90, size=12, color=ft.Colors.GREY_500),
-                ft.Text("Activation", width=150, size=12, color=ft.Colors.GREY_500),
-                ft.Text("LR", width=90, size=12, color=ft.Colors.GREY_500),
-                ft.Text("", width=40),
-            ], spacing=6)
-
             left_panel = ft.Container(
-                content=ft.Column([
-                    ft.Text("CNN stages", size=14, weight=ft.FontWeight.BOLD),
-                    stage_header,
-                    ft.Container(self.stage_rows_column, expand=True),
-                    ft.Row([
-                        ft.Button("+ Conv", on_click=lambda e: self._add_stage("conv")),
-                        ft.Button("+ Pool", on_click=lambda e: self._add_stage("pool")),
-                    ], spacing=8),
-                    ft.Divider(),
-                    ft.Text("Dense head", size=14, weight=ft.FontWeight.BOLD),
-                    dense_header,
-                    ft.Container(self.dense_rows_column, height=220),
-                    ft.Row([ft.Button("+ Dense", on_click=self._add_dense)], spacing=8),
-                    ft.Container(self.status_text, padding=6, border=ft.Border.only(top=ft.BorderSide(1, ft.Colors.GREY_800))),
-                ], spacing=6, expand=True),
-                border=ft.Border.all(1, ft.Colors.GREY_700), border_radius=8, padding=10, width=760,
+                content=ft.Column(
+                    [
+                        ft.Text("CNN stages", size=14, weight=ft.FontWeight.BOLD),
+                        ft.Text(
+                            "Click a layer to expand or collapse its properties.",
+                            size=11,
+                            color=ft.Colors.GREY_500,
+                        ),
+                        ft.Container(self.stage_rows_column, expand=True),
+                        ft.Row(
+                            [
+                                ft.Button(
+                                    "+ Conv", on_click=lambda e: self._add_stage("conv")
+                                ),
+                                ft.Button(
+                                    "+ Pool", on_click=lambda e: self._add_stage("pool")
+                                ),
+                            ],
+                            spacing=8,
+                        ),
+                        ft.Divider(),
+                        ft.Text("Dense head", size=14, weight=ft.FontWeight.BOLD),
+                        ft.Text(
+                            "Click a layer to expand or collapse its properties.",
+                            size=11,
+                            color=ft.Colors.GREY_500,
+                        ),
+                        ft.Container(self.dense_rows_column, expand=True),
+                        ft.Row(
+                            [ft.Button("+ Dense", on_click=self._add_dense)], spacing=8
+                        ),
+                        ft.Container(
+                            self.status_text,
+                            padding=6,
+                            border=ft.Border.only(
+                                top=ft.BorderSide(1, ft.Colors.GREY_800)
+                            ),
+                        ),
+                    ],
+                    spacing=6,
+                    expand=True,
+                ),
+                border=ft.Border.all(1, ft.Colors.GREY_700),
+                border_radius=8,
+                padding=10,
+                width=820,
             )
 
             self.network_view = ft.Container(expand=True)
-            self.h_view = ft.Text("", selectable=True, font_family=MONO, size=SRC_SIZE, no_wrap=True, color="#F6F3E8")
-            self.c_view = ft.Text("", selectable=True, font_family=MONO, size=SRC_SIZE, no_wrap=True, color="#F6F3E8")
+            self.h_view = ft.Text(
+                "",
+                selectable=True,
+                font_family=MONO,
+                size=SRC_SIZE,
+                no_wrap=True,
+                color="#F6F3E8",
+            )
+            self.c_view = ft.Text(
+                "",
+                selectable=True,
+                font_family=MONO,
+                size=SRC_SIZE,
+                no_wrap=True,
+                color="#F6F3E8",
+            )
 
             def scroll_tab(content, bgcolor=None):
                 return ft.Container(
-                    content=ft.Column([
-                        ft.Row([
-                            ft.Container(content=content, padding=ft.Padding.only(bottom=24))
-                        ], scroll=ft.ScrollMode.ALWAYS, vertical_alignment=ft.CrossAxisAlignment.START)
-                    ], scroll=ft.ScrollMode.AUTO, expand=True),
-                    expand=True, bgcolor=bgcolor, padding=8, alignment=ft.Alignment.TOP_LEFT,
+                    content=ft.Column(
+                        [
+                            ft.Row(
+                                [
+                                    ft.Container(
+                                        content=content,
+                                        padding=ft.Padding.only(bottom=24),
+                                    )
+                                ],
+                                scroll=ft.ScrollMode.ALWAYS,
+                                vertical_alignment=ft.CrossAxisAlignment.START,
+                            )
+                        ],
+                        scroll=ft.ScrollMode.AUTO,
+                        expand=True,
+                    ),
+                    expand=True,
+                    bgcolor=bgcolor,
+                    padding=8,
+                    alignment=ft.Alignment.TOP_LEFT,
                 )
 
             right_tabs = ft.Tabs(
-                length=3, selected_index=0, animation_duration=0, expand=True,
-                content=ft.Column(expand=True, controls=[
-                    ft.TabBar(tabs=[ft.Tab(label="Network"), ft.Tab(label="cnn_layout.h"), ft.Tab(label="cnn_layout.c")]),
-                    ft.TabBarView(expand=True, controls=[
-                        scroll_tab(self.network_view),
-                        scroll_tab(self.h_view, bgcolor=ft.Colors.BLACK),
-                        scroll_tab(self.c_view, bgcolor=ft.Colors.BLACK),
-                    ]),
-                ]),
+                length=3,
+                selected_index=0,
+                animation_duration=0,
+                expand=True,
+                content=ft.Column(
+                    expand=True,
+                    controls=[
+                        ft.TabBar(
+                            tabs=[
+                                ft.Tab(label="Network"),
+                                ft.Tab(label="cnn_layout.h"),
+                                ft.Tab(label="cnn_layout.c"),
+                            ]
+                        ),
+                        ft.TabBarView(
+                            expand=True,
+                            controls=[
+                                scroll_tab(self.network_view),
+                                scroll_tab(self.h_view, bgcolor=ft.Colors.BLACK),
+                                scroll_tab(self.c_view, bgcolor=ft.Colors.BLACK),
+                            ],
+                        ),
+                    ],
+                ),
             )
-            right_panel = ft.Container(content=right_tabs, expand=True, border=ft.Border.all(1, ft.Colors.GREY_700), border_radius=8, padding=4)
+            right_panel = ft.Container(
+                content=right_tabs,
+                expand=True,
+                border=ft.Border.all(1, ft.Colors.GREY_700),
+                border_radius=8,
+                padding=4,
+            )
 
             main_row = ft.Row([left_panel, right_panel], spacing=10, expand=True)
 
-            self.output_dir_field = ft.TextField(label="Output directory", value=self.outdir_text, expand=True, on_change=lambda e: setattr(self, 'outdir_text', e.control.value))
-            bottom_row = ft.Row([
-                self.output_dir_field,
-                ft.Button("Browse", icon=ft.Icons.FOLDER_OPEN, on_click=self._on_browse),
-                ft.Button("Open", icon=ft.Icons.FOLDER, on_click=self._on_open_layout),
-                ft.Button("Save", icon=ft.Icons.SAVE, on_click=self._on_save_layout),
-                ft.FilledButton("Generate", icon=ft.Icons.BUILD, on_click=self._on_generate),
-            ], spacing=8)
+            self.output_dir_field = make_text_field(
+                label="Output directory",
+                value=self.outdir_text,
+                expand=True,
+                on_change=lambda e: setattr(self, "outdir_text", e.control.value),
+            )
+            bottom_row = ft.Row(
+                [
+                    self.output_dir_field,
+                    ft.Button(
+                        "Browse", icon=ft.Icons.FOLDER_OPEN, on_click=self._on_browse
+                    ),
+                    ft.Button(
+                        "Open", icon=ft.Icons.FOLDER, on_click=self._on_open_layout
+                    ),
+                    ft.Button(
+                        "Save", icon=ft.Icons.SAVE, on_click=self._on_save_layout
+                    ),
+                    ft.FilledButton(
+                        "Generate", icon=ft.Icons.BUILD, on_click=self._on_generate
+                    ),
+                ],
+                spacing=8,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            )
 
-            self.page.add(ft.Column([header, top_row, main_row, bottom_row], spacing=10, expand=True))
+            self.page.add(
+                ft.Column(
+                    [header, top_row, main_row, bottom_row], spacing=10, expand=True
+                )
+            )
             self.page.update()
-            self._rebuild_stage_rows()
-            self._rebuild_dense_rows()
+            self._rebuild_stage_nodes()
+            self._rebuild_dense_nodes()
             self._schedule_preview()
 
-        # ---- row building ----
+        # ---- tree building ----
 
-        def _rebuild_stage_rows(self):
-            self.stage_rows_column.controls = [self._make_stage_row(i) for i in range(len(self.stages))]
+        def _rebuild_stage_nodes(self, reset=False):
+            if reset:
+                self.expanded_stage_indices = set()
+            self.stage_rows_column.controls = [
+                self._make_stage_node(i) for i in range(len(self.stages))
+            ]
             self._safe_update()
 
-        def _rebuild_dense_rows(self):
-            self.dense_rows_column.controls = [self._make_dense_row(i) for i in range(len(self.dense_rows))]
+        def _rebuild_dense_nodes(self, reset=False):
+            if reset:
+                self.expanded_dense_indices = set()
+            self.dense_rows_column.controls = [
+                self._make_dense_node(i) for i in range(len(self.dense_rows))
+            ]
             self._safe_update()
 
-        def _make_stage_row(self, i):
+        def _toggle_stage(self, i):
+            if i in self.expanded_stage_indices:
+                self.expanded_stage_indices.remove(i)
+            else:
+                self.expanded_stage_indices.add(i)
+            self._rebuild_stage_nodes()
+
+        def _toggle_dense(self, i):
+            if i in self.expanded_dense_indices:
+                self.expanded_dense_indices.remove(i)
+            else:
+                self.expanded_dense_indices.add(i)
+            self._rebuild_dense_nodes()
+
+        def _tree_child(self, control):
+            return ft.Row(
+                [
+                    ft.Container(
+                        width=1,
+                        bgcolor=ft.Colors.GREY_700,
+                        height=FIELD_BOX_H,
+                    ),
+                    ft.Container(
+                        content=control,
+                        height=FIELD_BOX_H,
+                    ),
+                ],
+                spacing=8,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            )
+
+        def _tree_note(self, text):
+            return ft.Row(
+                [
+                    ft.Container(
+                        width=1,
+                        bgcolor=ft.Colors.GREY_700,
+                        height=18,
+                    ),
+                    ft.Text(
+                        text,
+                        size=11,
+                        color=ft.Colors.GREY_500,
+                    ),
+                ],
+                spacing=8,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            )
+
+        def _tree_major(self, name, kind, color, index, expanded, on_toggle, on_remove):
+            title = ft.Row(
+                [
+                    ft.Text(
+                        "▾" if expanded else "▸",
+                        size=12,
+                        width=16,
+                        color=ft.Colors.GREY_400,
+                    ),
+                    ft.Text(
+                        name,
+                        size=13,
+                        weight=ft.FontWeight.BOLD,
+                        color=color,
+                    ),
+                    ft.Text(kind, size=10, color=ft.Colors.GREY_500),
+                ],
+                spacing=8,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            )
+            return ft.Row(
+                [
+                    ft.Container(
+                        content=title,
+                        expand=True,
+                        on_click=lambda e, idx=index: on_toggle(idx),
+                        padding=ft.Padding.symmetric(horizontal=6, vertical=4),
+                        border_radius=4,
+                        bgcolor=ft.Colors.SURFACE_CONTAINER_HIGHEST,
+                    ),
+                    ft.IconButton(
+                        icon=ft.Icons.DELETE,
+                        icon_size=16,
+                        width=32,
+                        on_click=lambda e, idx=index: on_remove(idx),
+                    ),
+                ],
+                spacing=0,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            )
+
+        def _make_stage_node(self, i):
             row = self.stages[i]
             kind = row["kind"]
             if kind == "conv":
                 conv_n = sum(1 for s in self.stages[:i] if s["kind"] == "conv") + 1
                 name = f"Conv {conv_n}"
-                out_field = ft.TextField(value=row["out_c"], width=70, content_padding=8, text_size=12,
-                    on_change=lambda e, idx=i: self._set_stage(idx, "out_c", e.control.value))
-                k_dd = ft.Dropdown(value=row["k"], width=80, text_size=12, content_padding=8,
-                    options=[ft.dropdown.Option(v) for v in _with_current(GEOMETRY_KERNELS, row["k"])],
-                    on_select=lambda e, idx=i: self._set_stage(idx, "k", e.control.value))
-                s_dd = ft.Dropdown(value=row["s"], width=80, text_size=12, content_padding=8,
-                    options=[ft.dropdown.Option(v) for v in _with_current(STRIDES, row["s"])],
-                    on_select=lambda e, idx=i: self._set_stage(idx, "s", e.control.value))
-                p_dd = ft.Dropdown(value=row["p"], width=90, text_size=12, content_padding=8,
-                    options=[ft.dropdown.Option(v) for v in _with_current(["same", "valid"], row["p"])],
-                    on_select=lambda e, idx=i: self._set_stage(idx, "p", e.control.value))
-                af_dd = ft.Dropdown(value=row["af"], width=150, text_size=12, content_padding=8,
+                out_field = make_text_field(
+                    label="Filters",
+                    value=row["out_c"],
+                    width=170,
+                    content_padding=8,
+                    text_size=12,
+                    on_change=lambda e, idx=i: self._set_stage(
+                        idx, "out_c", e.control.value
+                    ),
+                )
+                k_dd = make_dropdown(
+                    label="Kernel",
+                    value=row["k"],
+                    width=170,
+                    text_size=12,
+                    content_padding=8,
+                    options=[
+                        ft.dropdown.Option(v)
+                        for v in _with_current(GEOMETRY_KERNELS, row["k"])
+                    ],
+                    on_select=lambda e, idx=i: self._set_stage(
+                        idx, "k", e.control.value
+                    ),
+                )
+                s_dd = make_dropdown(
+                    label="Stride",
+                    value=row["s"],
+                    width=170,
+                    text_size=12,
+                    content_padding=8,
+                    options=[
+                        ft.dropdown.Option(v) for v in _with_current(STRIDES, row["s"])
+                    ],
+                    on_select=lambda e, idx=i: self._set_stage(
+                        idx, "s", e.control.value
+                    ),
+                )
+                p_dd = make_dropdown(
+                    label="Padding",
+                    value=row["p"],
+                    width=170,
+                    text_size=12,
+                    content_padding=8,
+                    options=[
+                        ft.dropdown.Option(v)
+                        for v in _with_current(["same", "valid"], row["p"])
+                    ],
+                    on_select=lambda e, idx=i: self._set_stage(
+                        idx, "p", e.control.value
+                    ),
+                )
+                af_dd = make_dropdown(
+                    label="Activation",
+                    value=row["af"],
+                    width=170,
+                    text_size=12,
+                    content_padding=8,
                     options=[ft.dropdown.Option(a) for a in sorted(CONV_ACTIVATIONS)],
-                    on_select=lambda e, idx=i: self._set_stage(idx, "af", e.control.value))
-                lr_field = ft.TextField(value=row["lr"], width=90, content_padding=8, text_size=12,
-                    on_change=lambda e, idx=i: self._set_stage(idx, "lr", e.control.value))
-                controls = [
-                    ft.Container(ft.Text(name, size=12), width=70),
-                    out_field, k_dd, s_dd, p_dd, af_dd, lr_field,
-                    ft.IconButton(icon=ft.Icons.CLOSE, icon_size=16, width=40, on_click=lambda e, idx=i: self._remove_stage(idx)),
-                ]
+                    on_select=lambda e, idx=i: self._set_stage(
+                        idx, "af", e.control.value
+                    ),
+                )
+                lr_field = make_text_field(
+                    label="LR",
+                    value=row["lr"],
+                    width=170,
+                    content_padding=8,
+                    text_size=12,
+                    on_change=lambda e, idx=i: self._set_stage(
+                        idx, "lr", e.control.value
+                    ),
+                )
+                lr_base_field = make_text_field(
+                    label="LR base",
+                    value=row.get("lr_base", ""),
+                    hint_text="same as LR",
+                    width=170,
+                    content_padding=8,
+                    text_size=12,
+                    on_change=lambda e, idx=i: self._set_stage(
+                        idx, "lr_base", e.control.value
+                    ),
+                )
+                momentum_field = make_text_field(
+                    label="Momentum",
+                    value=row.get("momentum", ""),
+                    hint_text="global",
+                    width=170,
+                    content_padding=8,
+                    text_size=12,
+                    on_change=lambda e, idx=i: self._set_stage(
+                        idx, "momentum", e.control.value
+                    ),
+                )
+                lr_decay_field = make_text_field(
+                    label="LR decay",
+                    value=row.get("lr_decay", ""),
+                    hint_text="global",
+                    width=170,
+                    content_padding=8,
+                    text_size=12,
+                    on_change=lambda e, idx=i: self._set_stage(
+                        idx, "lr_decay", e.control.value
+                    ),
+                )
+                lr_mult_field = make_text_field(
+                    label="LR multiplier",
+                    value=row.get("lr_multiplier", ""),
+                    hint_text="1",
+                    width=170,
+                    content_padding=8,
+                    text_size=12,
+                    on_change=lambda e, idx=i: self._set_stage(
+                        idx, "lr_multiplier", e.control.value
+                    ),
+                )
+                expanded = i in self.expanded_stage_indices
+                children = []
+                if expanded:
+                    children.extend(
+                        [
+                            self._tree_child(out_field),
+                            self._tree_child(k_dd),
+                            self._tree_child(s_dd),
+                            self._tree_child(p_dd),
+                            self._tree_child(af_dd),
+                            self._tree_child(lr_field),
+                            self._tree_child(lr_base_field),
+                            self._tree_child(momentum_field),
+                            self._tree_child(lr_decay_field),
+                            self._tree_child(lr_mult_field),
+                        ]
+                    )
+                    children.append(
+                        self._tree_note(
+                            "Leave blank to use the global momentum, LR decay, "
+                            "and LR multiplier."
+                        )
+                    )
+                major = self._tree_major(
+                    name,
+                    "conv",
+                    ft.Colors.CYAN_400,
+                    i,
+                    expanded,
+                    self._toggle_stage,
+                    self._remove_stage,
+                )
+                return ft.Column([major, *children], spacing=8)
             else:
                 pool_n = sum(1 for s in self.stages[:i] if s["kind"] == "pool") + 1
                 name = f"Pool {pool_n}"
-                k_dd = ft.Dropdown(value=row["k"], width=80, text_size=12, content_padding=8,
-                    options=[ft.dropdown.Option(v) for v in _with_current(POOL_KERNELS, row["k"])],
-                    on_select=lambda e, idx=i: self._set_stage(idx, "k", e.control.value))
-                s_dd = ft.Dropdown(value=row["s"], width=80, text_size=12, content_padding=8,
-                    options=[ft.dropdown.Option(v) for v in _with_current(STRIDES, row["s"])],
-                    on_select=lambda e, idx=i: self._set_stage(idx, "s", e.control.value))
-                controls = [
-                    ft.Container(ft.Text(name, size=12), width=70),
-                    ft.Container(ft.Text("—", color=ft.Colors.GREY_500), width=70),
-                    k_dd, s_dd,
-                    ft.Container(ft.Text("—", color=ft.Colors.GREY_500), width=90),
-                    ft.Container(ft.Text("—", color=ft.Colors.GREY_500), width=150),
-                    ft.Container(ft.Text("—", color=ft.Colors.GREY_500), width=90),
-                    ft.IconButton(icon=ft.Icons.CLOSE, icon_size=16, width=40, on_click=lambda e, idx=i: self._remove_stage(idx)),
-                ]
-            return ft.Row(controls, spacing=6, vertical_alignment=ft.CrossAxisAlignment.CENTER)
+                k_dd = make_dropdown(
+                    label="Kernel",
+                    value=row["k"],
+                    width=170,
+                    text_size=12,
+                    content_padding=8,
+                    options=[
+                        ft.dropdown.Option(v)
+                        for v in _with_current(POOL_KERNELS, row["k"])
+                    ],
+                    on_select=lambda e, idx=i: self._set_stage(
+                        idx, "k", e.control.value
+                    ),
+                )
+                s_dd = make_dropdown(
+                    label="Stride",
+                    value=row["s"],
+                    width=170,
+                    text_size=12,
+                    content_padding=8,
+                    options=[
+                        ft.dropdown.Option(v) for v in _with_current(STRIDES, row["s"])
+                    ],
+                    on_select=lambda e, idx=i: self._set_stage(
+                        idx, "s", e.control.value
+                    ),
+                )
+                expanded = i in self.expanded_stage_indices
+                children = []
+                if expanded:
+                    children.extend(
+                        [
+                            self._tree_child(k_dd),
+                            self._tree_child(s_dd),
+                        ]
+                    )
+                    children.append(
+                        self._tree_note("Pooling has no per-stage training settings.")
+                    )
+                major = self._tree_major(
+                    name,
+                    "pool",
+                    ft.Colors.YELLOW_400,
+                    i,
+                    expanded,
+                    self._toggle_stage,
+                    self._remove_stage,
+                )
+                return ft.Column([major, *children], spacing=8)
 
-        def _make_dense_row(self, i):
+        def _make_dense_node(self, i):
             row = self.dense_rows[i]
             last = len(self.dense_rows) - 1
             name = "Output" if i == last else f"Hidden {i + 1}"
-            neurons = ft.TextField(value=row["neurons"], width=90, content_padding=8, text_size=12,
-                on_change=lambda e, idx=i: self._set_dense(idx, "neurons", e.control.value))
-            act = ft.Dropdown(value=row["act"], width=150, text_size=12, content_padding=8,
+            neurons = make_text_field(
+                label="Neurons",
+                value=row["neurons"],
+                width=170,
+                content_padding=8,
+                text_size=12,
+                on_change=lambda e, idx=i: self._set_dense(
+                    idx, "neurons", e.control.value
+                ),
+            )
+            act = make_dropdown(
+                label="Activation",
+                value=row["act"],
+                width=170,
+                text_size=12,
+                content_padding=8,
                 options=[ft.dropdown.Option(a) for a in sorted(DENSE_ACTIVATIONS)],
-                on_select=lambda e, idx=i: self._set_dense(idx, "act", e.control.value))
-            lr = ft.TextField(value=row["lr"], width=90, content_padding=8, text_size=12,
-                on_change=lambda e, idx=i: self._set_dense(idx, "lr", e.control.value))
-            return ft.Row([
-                ft.Container(ft.Text(name, size=12), width=80),
-                neurons, act, lr,
-                ft.IconButton(icon=ft.Icons.CLOSE, icon_size=16, width=40, on_click=lambda e, idx=i: self._remove_dense(idx)),
-            ], spacing=6, vertical_alignment=ft.CrossAxisAlignment.CENTER)
+                on_select=lambda e, idx=i: self._set_dense(idx, "act", e.control.value),
+            )
+            lr = make_text_field(
+                label="LR",
+                value=row["lr"],
+                width=170,
+                content_padding=8,
+                text_size=12,
+                on_change=lambda e, idx=i: self._set_dense(idx, "lr", e.control.value),
+            )
+            momentum = make_text_field(
+                label="Momentum",
+                value=row.get("momentum", ""),
+                hint_text="global",
+                width=170,
+                content_padding=8,
+                text_size=12,
+                on_change=lambda e, idx=i: self._set_dense(
+                    idx, "momentum", e.control.value
+                ),
+            )
+            lr_base = make_text_field(
+                label="LR base",
+                value=row.get("lr_base", ""),
+                hint_text="same as LR",
+                width=170,
+                content_padding=8,
+                text_size=12,
+                on_change=lambda e, idx=i: self._set_dense(
+                    idx, "lr_base", e.control.value
+                ),
+            )
+            expanded = i in self.expanded_dense_indices
+            children = []
+            if expanded:
+                children.extend(
+                    [
+                        self._tree_child(neurons),
+                        self._tree_child(act),
+                        self._tree_child(lr),
+                        self._tree_child(momentum),
+                        self._tree_child(lr_base),
+                    ]
+                )
+                children.append(
+                    self._tree_note(
+                        "Leave momentum or LR base blank to use the global value."
+                    )
+                )
+            major = self._tree_major(
+                name,
+                "dense",
+                ft.Colors.PURPLE_300 if i == last else ft.Colors.GREEN_400,
+                i,
+                expanded,
+                self._toggle_dense,
+                self._remove_dense,
+            )
+            return ft.Column([major, *children], spacing=8)
 
         # ---- state updates ----
 
@@ -2063,18 +2751,22 @@ if FLET_AVAILABLE:
 
         def _add_stage(self, kind):
             if len(self.stages) >= MAX_STAGES:
-                self._show_message("Limit reached", f"At most {MAX_STAGES} CNN stages are supported.")
+                self._show_message(
+                    "Limit reached", f"At most {MAX_STAGES} CNN stages are supported."
+                )
                 return
             self.stages.append(self._new_stage(kind))
-            self._rebuild_stage_rows()
+            self._rebuild_stage_nodes()
             self._schedule_preview()
 
         def _add_dense(self, e=None):
             if len(self.dense_rows) >= MAX_DENSE:
-                self._show_message("Limit reached", f"At most {MAX_DENSE} dense layers are supported.")
+                self._show_message(
+                    "Limit reached", f"At most {MAX_DENSE} dense layers are supported."
+                )
                 return
             self.dense_rows.insert(max(0, len(self.dense_rows) - 1), self._new_dense())
-            self._rebuild_dense_rows()
+            self._rebuild_dense_nodes(reset=True)
             self._schedule_preview()
 
         def _remove_stage(self, i):
@@ -2084,41 +2776,66 @@ if FLET_AVAILABLE:
                 self._show_message("Cannot remove", "Keep at least one CNN stage.")
                 return
             del self.stages[i]
-            self._rebuild_stage_rows()
+            self._rebuild_stage_nodes(reset=True)
             self._schedule_preview()
 
         def _remove_dense(self, i):
             if i < 0 or i >= len(self.dense_rows):
                 return
             if len(self.dense_rows) <= 2:
-                self._show_message("Cannot remove", "Keep at least one hidden dense layer and the output layer.")
+                self._show_message(
+                    "Cannot remove",
+                    "Keep at least one hidden dense layer and the output layer.",
+                )
                 return
             del self.dense_rows[i]
-            self._rebuild_dense_rows()
+            self._rebuild_dense_nodes(reset=True)
             self._schedule_preview()
 
         # ---- validation / preview ----
 
         def collect(self):
             errors = []
-            image_type = self.image_type_dd.value if self.image_type_dd else self.image_type
+            image_type = (
+                self.image_type_dd.value if self.image_type_dd else self.image_type
+            )
             if image_type not in ("grayscale", "color"):
                 image_type = "grayscale"
-            h = _to_int(self.image_h_field.value if self.image_h_field else self.image_h)
-            w = _to_int(self.image_w_field.value if self.image_w_field else self.image_w)
-            n_classes = _to_int(self.classes_field.value if self.classes_field else self.classes_text)
+            h = _to_int(
+                self.image_h_field.value if self.image_h_field else self.image_h
+            )
+            w = _to_int(
+                self.image_w_field.value if self.image_w_field else self.image_w
+            )
+            n_classes = _to_int(
+                self.classes_field.value if self.classes_field else self.classes_text
+            )
             if h is None or not 4 <= h <= MAX_IMAGE_DIM:
-                errors.append(f"Image height must be a whole number from 4 to {MAX_IMAGE_DIM}.")
+                errors.append(
+                    f"Image height must be a whole number from 4 to {MAX_IMAGE_DIM}."
+                )
             if w is None or not 4 <= w <= MAX_IMAGE_DIM:
-                errors.append(f"Image width must be a whole number from 4 to {MAX_IMAGE_DIM}.")
+                errors.append(
+                    f"Image width must be a whole number from 4 to {MAX_IMAGE_DIM}."
+                )
             if n_classes is None or not 2 <= n_classes <= MAX_CLASSES:
-                errors.append(f"Classes must be a whole number from 2 to {MAX_CLASSES}.")
+                errors.append(
+                    f"Classes must be a whole number from 2 to {MAX_CLASSES}."
+                )
 
-            momentum = _to_float(self.momentum_field.value if self.momentum_field else self.momentum_text)
-            lr_decay = _to_float(self.lr_decay_field.value if self.lr_decay_field else self.lr_decay_text)
-            lr_multiplier = _to_float(self.lr_mult_field.value if self.lr_mult_field else self.lr_mult_text)
+            momentum = _to_float(
+                self.momentum_field.value if self.momentum_field else self.momentum_text
+            )
+            lr_decay = _to_float(
+                self.lr_decay_field.value if self.lr_decay_field else self.lr_decay_text
+            )
+            lr_multiplier = _to_float(
+                self.lr_mult_field.value if self.lr_mult_field else self.lr_mult_text
+            )
             if momentum is None or not 0 <= momentum < 1:
-                errors.append("Momentum must be a number from 0 up to (not including) 1.")
+                errors.append(
+                    "Momentum must be a number from 0 up to (not including) 1."
+                )
                 momentum = 0.0
             if lr_decay is None or lr_decay <= 0:
                 errors.append("LR decay must be a number greater than 0.")
@@ -2139,14 +2856,20 @@ if FLET_AVAILABLE:
                     conv_n += 1
                     label = f"Conv stage {conv_n}"
                     if k is None or min(k) < 1:
-                        errors.append(f"{label}: kernel must be a positive pair such as 3x3.")
+                        errors.append(
+                            f"{label}: kernel must be a positive pair such as 3x3."
+                        )
                         k = (3, 3)
                     if s is None or min(s) < 1:
-                        errors.append(f"{label}: stride must be a positive pair such as 1x1.")
+                        errors.append(
+                            f"{label}: stride must be a positive pair such as 1x1."
+                        )
                         s = (1, 1)
                     out_c = _to_int(row.get("out_c"))
                     if out_c is None or not 1 <= out_c <= MAX_NEURONS:
-                        errors.append(f"{label}: filters must be a whole number from 1 to {MAX_NEURONS}.")
+                        errors.append(
+                            f"{label}: filters must be a whole number from 1 to {MAX_NEURONS}."
+                        )
                         out_c = 1
                     pad_mode = row.get("p", "same")
                     if pad_mode not in ("same", "valid"):
@@ -2160,27 +2883,82 @@ if FLET_AVAILABLE:
                     if lr is None or lr < 0:
                         errors.append(f"{label}: learning rate must be a number >= 0.")
                         lr = 0.0
-                    stages_spec.append({"kind": "conv", "out_c": out_c, "k": k, "s": s, "p": pad, "af": af, "lr": lr})
+                    lr_base_text = str(row.get("lr_base", "")).strip()
+                    lr_base = _to_float(lr_base_text) if lr_base_text else lr
+                    if lr_base_text and (lr_base is None or lr_base < 0):
+                        errors.append(f"{label}: LR base must be a number >= 0.")
+                        lr_base = lr
+                    momentum_text = str(row.get("momentum", "")).strip()
+                    stage_momentum = (
+                        _to_float(momentum_text) if momentum_text else momentum
+                    )
+                    if momentum_text and (
+                        stage_momentum is None or not 0 <= stage_momentum < 1
+                    ):
+                        errors.append(
+                            f"{label}: momentum must be a number from 0 up to "
+                            "(not including) 1."
+                        )
+                        stage_momentum = momentum
+                    decay_text = str(row.get("lr_decay", "")).strip()
+                    stage_decay = _to_float(decay_text) if decay_text else lr_decay
+                    if decay_text and (stage_decay is None or stage_decay <= 0):
+                        errors.append(f"{label}: LR decay must be a number > 0.")
+                        stage_decay = lr_decay
+                    multiplier_text = str(row.get("lr_multiplier", "")).strip()
+                    stage_multiplier = (
+                        _to_float(multiplier_text) if multiplier_text else lr_multiplier
+                    )
+                    if multiplier_text and (
+                        stage_multiplier is None or stage_multiplier <= 0
+                    ):
+                        errors.append(f"{label}: LR multiplier must be a number > 0.")
+                        stage_multiplier = lr_multiplier
+                    stages_spec.append(
+                        {
+                            "kind": "conv",
+                            "out_c": out_c,
+                            "k": k,
+                            "s": s,
+                            "p": pad,
+                            "af": af,
+                            "lr": lr,
+                            "lr_base": lr_base,
+                            "momentum": stage_momentum,
+                            "lr_decay": stage_decay,
+                            "lr_multiplier": stage_multiplier,
+                        }
+                    )
                 elif row.get("kind") == "pool":
                     pool_n += 1
                     label = f"Pool stage {pool_n}"
                     if k is None or min(k) < 1:
-                        errors.append(f"{label}: kernel must be a positive pair such as 2x2.")
+                        errors.append(
+                            f"{label}: kernel must be a positive pair such as 2x2."
+                        )
                         k = (2, 2)
                     if s is None or min(s) < 1:
-                        errors.append(f"{label}: stride must be a positive pair such as 2x2.")
+                        errors.append(
+                            f"{label}: stride must be a positive pair such as 2x2."
+                        )
                         s = (2, 2)
                     stages_spec.append({"kind": "pool", "k": k, "s": s})
                 else:
-                    errors.append("Unknown CNN stage kind; remove the row and add a new one.")
+                    errors.append(
+                        "Unknown CNN stage kind; remove the row and add a new one."
+                    )
 
             dense_layers = []
             last = len(self.dense_rows) - 1
             for i, row in enumerate(self.dense_rows):
-                label = "Output dense layer" if i == last else f"Hidden dense layer {i + 1}"
+                label = (
+                    "Output dense layer" if i == last else f"Hidden dense layer {i + 1}"
+                )
                 neurons = _to_int(row.get("neurons"))
                 if neurons is None or not 1 <= neurons <= MAX_NEURONS:
-                    errors.append(f"{label}: neurons must be a whole number from 1 to {MAX_NEURONS}.")
+                    errors.append(
+                        f"{label}: neurons must be a whole number from 1 to {MAX_NEURONS}."
+                    )
                     neurons = 1
                 af = str(row.get("act", "GELU")).upper()
                 if af not in DENSE_ACTIVATIONS:
@@ -2190,23 +2968,47 @@ if FLET_AVAILABLE:
                 if lr is None or lr < 0:
                     errors.append(f"{label}: learning rate must be a number >= 0.")
                     lr = 0.0
-                dense_layers.append((neurons, af, lr))
+                momentum_text = str(row.get("momentum", "")).strip()
+                layer_momentum = _to_float(momentum_text) if momentum_text else momentum
+                if momentum_text and (
+                    layer_momentum is None or not 0 <= layer_momentum < 1
+                ):
+                    errors.append(
+                        f"{label}: momentum must be a number from 0 up to "
+                        "(not including) 1."
+                    )
+                    layer_momentum = momentum
+                lr_base_text = str(row.get("lr_base", "")).strip()
+                layer_lr_base = _to_float(lr_base_text) if lr_base_text else lr
+                if lr_base_text and (layer_lr_base is None or layer_lr_base < 0):
+                    errors.append(f"{label}: LR base must be a number >= 0.")
+                    layer_lr_base = lr
+                dense_layers.append((neurons, af, lr, layer_momentum, layer_lr_base))
 
             if not stages_spec:
                 errors.append("Add at least one CNN stage (conv or pool).")
             if len(dense_layers) < 2:
-                errors.append("Dense head needs at least one hidden layer and one output layer.")
+                errors.append(
+                    "Dense head needs at least one hidden layer and one output layer."
+                )
             if errors:
                 return None, errors
 
             try:
-                stages, dense, _final_shape = build_plan(input_shape, stages_spec, dense_layers, momentum, lr_decay, lr_multiplier)
+                stages, dense, _final_shape = build_plan(
+                    input_shape,
+                    stages_spec,
+                    dense_layers,
+                    momentum,
+                    lr_decay,
+                    lr_multiplier,
+                )
             except ValueError as exc:
                 return None, [str(exc)]
 
-            weight_count = sum(stage["w_len"] for stage in stages if stage["kind"] == "conv") + sum(
-                layer["neurons"] * (layer["in_len"] + 1) for layer in dense
-            )
+            weight_count = sum(
+                stage["w_len"] for stage in stages if stage["kind"] == "conv"
+            ) + sum(layer["neurons"] * (layer["in_len"] + 1) for layer in dense)
             return {
                 "input_shape": tuple(input_shape),
                 "cnn_stages": stages_spec,
@@ -2247,7 +3049,11 @@ if FLET_AVAILABLE:
                     lines.append(f"... and {len(errors) - 6} more problems")
                 self.status_text.value = "\n".join(lines)
                 self.status_text.color = ft.Colors.RED_400
-                hint = ft.Text("Fix the highlighted fields to see the preview.", italic=True, color=ft.Colors.GREY_500)
+                hint = ft.Text(
+                    "Fix the highlighted fields to see the preview.",
+                    italic=True,
+                    color=ft.Colors.GREY_500,
+                )
                 self.network_view.content = hint
                 msg = "Fix the highlighted fields to see the preview."
                 self.h_view.spans = []
@@ -2271,10 +3077,16 @@ if FLET_AVAILABLE:
             self.status_text.value = "\n".join(lines)
             self.status_text.color = ft.Colors.GREEN_400
 
-            self.network_view.content = render_cnn_network_flet(params["input_shape"], params["stages"], params["dense"])
+            self.network_view.content = render_cnn_network_flet(
+                params["input_shape"], params["stages"], params["dense"]
+            )
             header, source = render_files(
-                params["input_shape"], params["stages"], params["dense"], params["loss"],
-                params["lr_decay"], params["lr_multiplier"],
+                params["input_shape"],
+                params["stages"],
+                params["dense"],
+                params["loss"],
+                params["lr_decay"],
+                params["lr_multiplier"],
             )
             h_text = clang_format_text(header, CNN_HEADER_NAME)
             c_text = clang_format_text(source, CNN_SOURCE_NAME)
@@ -2308,22 +3120,42 @@ if FLET_AVAILABLE:
             self.page.show_dialog(dialog)
 
         def _show_result_dialog(self, lines):
-            content = ft.Column([ft.Text(line, selectable=True, size=13, font_family=MONO) for line in lines], scroll=ft.ScrollMode.AUTO, height=420, spacing=2)
-            dialog = ft.AlertDialog(modal=True, title=ft.Text("Files generated"), content=ft.Container(content=content, width=760), actions=[ft.TextButton("OK", on_click=self._close_dialog)])
+            content = ft.Column(
+                [
+                    ft.Text(line, selectable=True, size=13, font_family=MONO)
+                    for line in lines
+                ],
+                scroll=ft.ScrollMode.AUTO,
+                height=420,
+                spacing=2,
+            )
+            dialog = ft.AlertDialog(
+                modal=True,
+                title=ft.Text("Files generated"),
+                content=ft.Container(content=content, width=760),
+                actions=[ft.TextButton("OK", on_click=self._close_dialog)],
+            )
             self.page.show_dialog(dialog)
 
         def _confirm_overwrite(self, existing, callback):
             def on_overwrite(_e):
                 self._close_dialog()
                 callback(True)
+
             def on_cancel(_e):
                 self._close_dialog()
                 callback(False)
+
             dialog = ft.AlertDialog(
                 modal=True,
                 title=ft.Text("Overwrite existing files?"),
-                content=ft.Text(f"{', '.join(existing)} already exist in the output directory."),
-                actions=[ft.TextButton("Cancel", on_click=on_cancel), ft.FilledButton("Overwrite", on_click=on_overwrite)],
+                content=ft.Text(
+                    f"{', '.join(existing)} already exist in the output directory."
+                ),
+                actions=[
+                    ft.TextButton("Cancel", on_click=on_cancel),
+                    ft.FilledButton("Overwrite", on_click=on_overwrite),
+                ],
             )
             self.page.show_dialog(dialog)
 
@@ -2342,7 +3174,10 @@ if FLET_AVAILABLE:
             return DEFAULT_LAYOUT_FILE
 
         async def _on_browse(self, e):
-            path = await self.file_picker.get_directory_path(dialog_title="Choose output directory", initial_directory=self._picker_start_dir())
+            path = await self.file_picker.get_directory_path(
+                dialog_title="Choose output directory",
+                initial_directory=self._picker_start_dir(),
+            )
             if path:
                 self.output_dir_field.value = path
                 self.outdir_text = path
@@ -2380,8 +3215,8 @@ if FLET_AVAILABLE:
             self.momentum_field.value = self.momentum_text
             self.lr_decay_field.value = self.lr_decay_text
             self.lr_mult_field.value = self.lr_mult_text
-            self._rebuild_stage_rows()
-            self._rebuild_dense_rows()
+            self._rebuild_stage_nodes(reset=True)
+            self._rebuild_dense_nodes(reset=True)
             self._schedule_preview()
 
         async def _on_save_layout(self, e):
@@ -2401,14 +3236,21 @@ if FLET_AVAILABLE:
             if not path.lower().endswith(".json"):
                 path += ".json"
             if os.path.exists(path) and path != self.layout_path:
-                self._confirm_overwrite([os.path.basename(path)], lambda ok: ok and self._write_layout(params, path))
+                self._confirm_overwrite(
+                    [os.path.basename(path)],
+                    lambda ok: ok and self._write_layout(params, path),
+                )
             else:
                 self._write_layout(params, path)
 
         def _write_layout(self, params, path):
             data = layout_to_dict(
-                params["input_shape"], params["cnn_stages"], params["dense_layers"],
-                params["momentum"], params["lr_decay"], params["lr_multiplier"],
+                params["input_shape"],
+                params["cnn_stages"],
+                params["dense_layers"],
+                params["momentum"],
+                params["lr_decay"],
+                params["lr_multiplier"],
             )
             try:
                 os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
@@ -2424,10 +3266,21 @@ if FLET_AVAILABLE:
             if errors:
                 self._show_message("Fix the highlighted fields", "\n".join(errors[:10]))
                 return
-            outdir = (self.output_dir_field.value.strip() if self.output_dir_field else ".") or "."
-            existing = [name for name in (CNN_HEADER_NAME, CNN_SOURCE_NAME) if os.path.exists(os.path.join(outdir, name))]
+            outdir = (
+                self.output_dir_field.value.strip() if self.output_dir_field else "."
+            ) or "."
+            existing = [
+                name
+                for name in (CNN_HEADER_NAME, CNN_SOURCE_NAME)
+                if os.path.exists(os.path.join(outdir, name))
+            ]
             if existing and not self.overwrite_default:
-                self._confirm_overwrite(existing, lambda ok: ok and self._finish_generate(params, outdir, overwrite=True))
+                self._confirm_overwrite(
+                    existing,
+                    lambda ok: (
+                        ok and self._finish_generate(params, outdir, overwrite=True)
+                    ),
+                )
             else:
                 self._finish_generate(params, outdir, overwrite=bool(existing))
 
@@ -2435,15 +3288,24 @@ if FLET_AVAILABLE:
             try:
                 os.makedirs(outdir, exist_ok=True)
                 header, source = render_files(
-                    params["input_shape"], params["stages"], params["dense"], params["loss"],
-                    params["lr_decay"], params["lr_multiplier"],
+                    params["input_shape"],
+                    params["stages"],
+                    params["dense"],
+                    params["loss"],
+                    params["lr_decay"],
+                    params["lr_multiplier"],
                 )
                 messages = write_outputs(outdir, header, source, overwrite=overwrite)
             except OSError as exc:
                 self._show_message("Could not write files", str(exc))
                 return
             absdir = os.path.abspath(outdir)
-            report = [f"Written to {absdir}", ""] + messages + ["", "Next steps (C):"] + NEXT_STEPS_C
+            report = (
+                [f"Written to {absdir}", ""]
+                + messages
+                + ["", "Next steps (C):"]
+                + NEXT_STEPS_C
+            )
             self._show_result_dialog(report)
             print("CNN Layout Generator (.h/.c)")
             print(f"Output directory: {absdir}")
@@ -2457,6 +3319,7 @@ if FLET_AVAILABLE:
         def main(page: ft.Page):
             app = CnnLayoutFletApp(page, args, loaded)
             app.build()
+
         ft.run(main)
 
 
@@ -2495,6 +3358,112 @@ def _momentum_value(text):
             "must be a finite value from 0 up to (not including) 1"
         )
     return value
+
+
+def _parse_float_list(text, option):
+    try:
+        return [float(part) for part in text.split(",")]
+    except ValueError as exc:
+        raise ValueError(f"{option} must be a comma-separated list of numbers") from exc
+
+
+def _optional_float_list(value, option, parser):
+    if value is None:
+        return None
+    try:
+        return _parse_float_list(value, option)
+    except ValueError as exc:
+        parser.error(str(exc))
+
+
+def _apply_cnn_overrides(
+    cnn_stages,
+    dense_layers,
+    momentum,
+    lr_decay,
+    lr_multiplier,
+    set_momentum,
+    set_lr_decay,
+    set_lr_multiplier,
+    conv_learning_rates,
+    conv_lr_bases,
+    conv_momentums,
+    conv_lr_decays,
+    conv_lr_multipliers,
+    dense_learning_rates,
+    dense_lr_bases,
+    dense_momentums,
+    parser,
+):
+    if set_momentum is not None:
+        momentum = set_momentum
+        for stage in cnn_stages:
+            if stage["kind"] == "conv":
+                stage["momentum"] = momentum
+        dense_layers = [
+            [
+                item[0],
+                item[1],
+                item[2],
+                momentum,
+                item[4] if len(item) > 4 else item[2],
+            ]
+            for item in dense_layers
+        ]
+    if set_lr_decay is not None:
+        lr_decay = set_lr_decay
+        for stage in cnn_stages:
+            if stage["kind"] == "conv":
+                stage["lr_decay"] = lr_decay
+    if set_lr_multiplier is not None:
+        lr_multiplier = set_lr_multiplier
+        for stage in cnn_stages:
+            if stage["kind"] == "conv":
+                stage["lr_multiplier"] = lr_multiplier
+
+    dense_layers = [
+        [
+            item[0],
+            item[1],
+            item[2],
+            item[3] if len(item) > 3 else momentum,
+            item[4] if len(item) > 4 else item[2],
+        ]
+        for item in dense_layers
+    ]
+
+    for stage in cnn_stages:
+        if stage["kind"] == "conv":
+            stage.setdefault("momentum", momentum)
+            stage.setdefault("lr_decay", lr_decay)
+            stage.setdefault("lr_multiplier", lr_multiplier)
+
+    def apply_conv(values, key, option):
+        if values is None:
+            return
+        stages = [s for s in cnn_stages if s["kind"] == "conv"]
+        if len(values) != len(stages):
+            parser.error(f"{option} needs {len(stages)} values")
+        for stage, value in zip(stages, values):
+            stage[key] = value
+
+    def apply_dense(values, index, option):
+        if values is None:
+            return
+        if len(values) != len(dense_layers):
+            parser.error(f"{option} needs {len(dense_layers)} values")
+        for layer, value in zip(dense_layers, values):
+            layer[index] = value
+
+    apply_conv(conv_learning_rates, "lr", "--conv-learning-rates")
+    apply_conv(conv_lr_bases, "lr_base", "--conv-lr-bases")
+    apply_conv(conv_momentums, "momentum", "--conv-momentums")
+    apply_conv(conv_lr_decays, "lr_decay", "--conv-lr-decays")
+    apply_conv(conv_lr_multipliers, "lr_multiplier", "--conv-lr-multipliers")
+    apply_dense(dense_learning_rates, 2, "--dense-learning-rates")
+    apply_dense(dense_lr_bases, 4, "--dense-lr-bases")
+    apply_dense(dense_momentums, 3, "--dense-momentums")
+    return cnn_stages, dense_layers, momentum, lr_decay, lr_multiplier
 
 
 def main():
@@ -2536,19 +3505,78 @@ def main():
         "--momentum",
         type=_momentum_value,
         default=None,
-        help="Momentum for conv/dense layers (default: preset or wizard value)",
+        help=(
+            "Momentum for conv/dense layers (default: preset or wizard value); "
+            "overridden per conv layer by --conv-momentums and per dense layer "
+            "by --dense-momentums."
+        ),
     )
     parser.add_argument(
         "--lr-decay",
         type=_positive_float,
         default=None,
-        help="Recommended runtime lr_decay > 0 (default: preset value)",
+        help=(
+            "Recommended runtime lr_decay > 0 (default: preset value); applies "
+            "to the dense head and to conv layers not covered by --conv-lr-decays."
+        ),
     )
     parser.add_argument(
         "--lr-multiplier",
         type=_positive_float,
         default=None,
-        help="Recommended runtime lr_multiplier > 0 (default: preset value)",
+        help=(
+            "Recommended runtime lr_multiplier > 0 (default: preset value); "
+            "applies to the dense head and to conv layers not covered by "
+            "--conv-lr-multipliers."
+        ),
+    )
+    parser.add_argument(
+        "--conv-learning-rates",
+        metavar="LIST",
+        default=None,
+        help="Comma-separated learning rates for conv stages, in order.",
+    )
+    parser.add_argument(
+        "--conv-lr-bases",
+        metavar="LIST",
+        default=None,
+        help="Comma-separated LR bases for conv stages, in order.",
+    )
+    parser.add_argument(
+        "--conv-momentums",
+        metavar="LIST",
+        default=None,
+        help="Comma-separated momentums for conv stages, in order.",
+    )
+    parser.add_argument(
+        "--conv-lr-decays",
+        metavar="LIST",
+        default=None,
+        help="Comma-separated LR decays for conv stages, in order.",
+    )
+    parser.add_argument(
+        "--conv-lr-multipliers",
+        metavar="LIST",
+        default=None,
+        help="Comma-separated LR multipliers for conv stages, in order.",
+    )
+    parser.add_argument(
+        "--dense-learning-rates",
+        metavar="LIST",
+        default=None,
+        help="Comma-separated learning rates for dense layers, in order.",
+    )
+    parser.add_argument(
+        "--dense-lr-bases",
+        metavar="LIST",
+        default=None,
+        help="Comma-separated LR bases for dense layers, in order.",
+    )
+    parser.add_argument(
+        "--dense-momentums",
+        metavar="LIST",
+        default=None,
+        help="Comma-separated momentums for dense layers, in order.",
     )
     parser.add_argument(
         "--load",
@@ -2557,7 +3585,7 @@ def main():
             "Read the network parameters from a JSON file (see --save). Opens the "
             "interactive UI with them, or generates the C files directly when no "
             "UI is available. --momentum, --lr-decay and --lr-multiplier override "
-            "the file."
+            "the file; --conv-* and --dense-* lists override individual layers."
         ),
     )
     parser.add_argument(
@@ -2570,6 +3598,29 @@ def main():
         ),
     )
     args = parser.parse_args()
+
+    conv_learning_rates = _optional_float_list(
+        args.conv_learning_rates, "--conv-learning-rates", parser
+    )
+    conv_lr_bases = _optional_float_list(args.conv_lr_bases, "--conv-lr-bases", parser)
+    conv_momentums = _optional_float_list(
+        args.conv_momentums, "--conv-momentums", parser
+    )
+    conv_lr_decays = _optional_float_list(
+        args.conv_lr_decays, "--conv-lr-decays", parser
+    )
+    conv_lr_multipliers = _optional_float_list(
+        args.conv_lr_multipliers, "--conv-lr-multipliers", parser
+    )
+    dense_learning_rates = _optional_float_list(
+        args.dense_learning_rates, "--dense-learning-rates", parser
+    )
+    dense_lr_bases = _optional_float_list(
+        args.dense_lr_bases, "--dense-lr-bases", parser
+    )
+    dense_momentums = _optional_float_list(
+        args.dense_momentums, "--dense-momentums", parser
+    )
 
     modes = sum(bool(x) for x in (args.preset, args.cli, args.manual, args.load))
     if modes > 1:
@@ -2588,6 +3639,48 @@ def main():
             loaded["lr_decay"] = args.lr_decay
         if args.lr_multiplier is not None:
             loaded["lr_multiplier"] = args.lr_multiplier
+
+    if loaded and any(
+        value is not None
+        for value in (
+            args.momentum,
+            args.lr_decay,
+            args.lr_multiplier,
+            conv_learning_rates,
+            conv_lr_bases,
+            conv_momentums,
+            conv_lr_decays,
+            conv_lr_multipliers,
+            dense_learning_rates,
+            dense_lr_bases,
+            dense_momentums,
+        )
+    ):
+        (
+            loaded["cnn_stages"],
+            loaded["dense_layers"],
+            loaded["momentum"],
+            loaded["lr_decay"],
+            loaded["lr_multiplier"],
+        ) = _apply_cnn_overrides(
+            loaded["cnn_stages"],
+            loaded["dense_layers"],
+            loaded["momentum"],
+            loaded["lr_decay"],
+            loaded["lr_multiplier"],
+            args.momentum,
+            args.lr_decay,
+            args.lr_multiplier,
+            conv_learning_rates,
+            conv_lr_bases,
+            conv_momentums,
+            conv_lr_decays,
+            conv_lr_multipliers,
+            dense_learning_rates,
+            dense_lr_bases,
+            dense_momentums,
+            parser,
+        )
 
     if (modes == 0 or loaded) and flet_available(
         "the layout file" if loaded else "the shapes preset"
@@ -2639,29 +3732,25 @@ def main():
         lr_multiplier = preset["lr_multiplier"]
         print(f"CNN layout generator (preset: {preset_name})")
 
-    if args.momentum is not None:
-        momentum = args.momentum
-        for s in cnn_stages:
-            if s["kind"] == "conv":
-                s["momentum"] = momentum
-        dense_layers = [(n, af, lr, momentum) for (n, af, lr, *rest) in dense_layers]
-    if args.lr_decay is not None:
-        lr_decay = args.lr_decay
-        for s in cnn_stages:
-            if s["kind"] == "conv":
-                s["lr_decay"] = lr_decay
-    if args.lr_multiplier is not None:
-        lr_multiplier = args.lr_multiplier
-        for s in cnn_stages:
-            if s["kind"] == "conv":
-                s["lr_multiplier"] = lr_multiplier
-
-    # Apply global momentum/decay defaults to conv stages when not set.
-    for s in cnn_stages:
-        if s["kind"] == "conv":
-            s.setdefault("momentum", momentum)
-            s.setdefault("lr_decay", lr_decay)
-            s.setdefault("lr_multiplier", lr_multiplier)
+    cnn_stages, dense_layers, momentum, lr_decay, lr_multiplier = _apply_cnn_overrides(
+        cnn_stages,
+        dense_layers,
+        momentum,
+        lr_decay,
+        lr_multiplier,
+        args.momentum,
+        args.lr_decay,
+        args.lr_multiplier,
+        conv_learning_rates,
+        conv_lr_bases,
+        conv_momentums,
+        conv_lr_decays,
+        conv_lr_multipliers,
+        dense_learning_rates,
+        dense_lr_bases,
+        dense_momentums,
+        parser,
+    )
 
     try:
         stages, dense, _final_shape = build_plan(
