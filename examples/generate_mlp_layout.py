@@ -1418,21 +1418,25 @@ if FLET_AVAILABLE:
                 ],
                 spacing=8,
             )
+            left_content = ft.Column(
+                [
+                    ft.Text("Layers", size=14, weight=ft.FontWeight.BOLD),
+                    column_header,
+                    ft.Container(self.layer_rows_column, expand=True),
+                    ft.Container(
+                        self.status_text,
+                        padding=6,
+                        border=ft.Border.only(top=ft.BorderSide(1, ft.Colors.GREY_800)),
+                    ),
+                ],
+                spacing=6,
+                expand=True,
+                width=740,
+            )
             self.left_panel = ft.Container(
-                content=ft.Column(
-                    [
-                        ft.Text("Layers", size=14, weight=ft.FontWeight.BOLD),
-                        column_header,
-                        ft.Container(self.layer_rows_column, expand=True),
-                        ft.Container(
-                            self.status_text,
-                            padding=6,
-                            border=ft.Border.only(
-                                top=ft.BorderSide(1, ft.Colors.GREY_800)
-                            ),
-                        ),
-                    ],
-                    spacing=6,
+                content=ft.Row(
+                    [left_content],
+                    scroll=ft.ScrollMode.AUTO,
                     expand=True,
                 ),
                 border=ft.Border.all(1, ft.Colors.GREY_700),

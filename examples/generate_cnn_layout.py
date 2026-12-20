@@ -2152,20 +2152,24 @@ if FLET_AVAILABLE:
                     [ft.Button("+ Dense", on_click=self._add_dense)],
                 ),
             }
+            left_content = ft.Column(
+                [
+                    self.sections["stages"]["view"],
+                    self.sections["dense"]["view"],
+                    ft.Container(
+                        self.status_text,
+                        padding=6,
+                        border=ft.Border.only(top=ft.BorderSide(1, ft.Colors.GREY_800)),
+                    ),
+                ],
+                spacing=6,
+                expand=True,
+                width=760,
+            )
             self.left_panel = ft.Container(
-                content=ft.Column(
-                    [
-                        self.sections["stages"]["view"],
-                        self.sections["dense"]["view"],
-                        ft.Container(
-                            self.status_text,
-                            padding=6,
-                            border=ft.Border.only(
-                                top=ft.BorderSide(1, ft.Colors.GREY_800)
-                            ),
-                        ),
-                    ],
-                    spacing=6,
+                content=ft.Row(
+                    [left_content],
+                    scroll=ft.ScrollMode.AUTO,
                     expand=True,
                 ),
                 border=ft.Border.all(1, ft.Colors.GREY_700),
