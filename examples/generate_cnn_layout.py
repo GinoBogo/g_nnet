@@ -1875,6 +1875,8 @@ def make_dropdown(**kwargs):
 # ------------------------------------------------------------------------------
 if FLET_AVAILABLE:
 
+    BUTTON_CURSOR = ft.ButtonStyle(mouse_cursor=ft.MouseCursor.CLICK)
+
     class CnnLayoutFletApp:
         """Edit a CNN layout, preview generated C code and write files."""
 
@@ -2140,8 +2142,8 @@ if FLET_AVAILABLE:
                     hint,
                     self.stage_rows_column,
                     [
-                        ft.Button("+ Conv", on_click=lambda e: self._add_stage("conv")),
-                        ft.Button("+ Pool", on_click=lambda e: self._add_stage("pool")),
+                        ft.Button("+ Conv", on_click=lambda e: self._add_stage("conv"), style=BUTTON_CURSOR),
+                        ft.Button("+ Pool", on_click=lambda e: self._add_stage("pool"), style=BUTTON_CURSOR),
                     ],
                 ),
                 "dense": self._make_section(
@@ -2149,7 +2151,7 @@ if FLET_AVAILABLE:
                     "Dense head",
                     hint,
                     self.dense_rows_column,
-                    [ft.Button("+ Dense", on_click=self._add_dense)],
+                    [ft.Button("+ Dense", on_click=self._add_dense, style=BUTTON_CURSOR)],
                 ),
             }
             left_content = ft.Column(
@@ -2285,16 +2287,16 @@ if FLET_AVAILABLE:
                 [
                     self.output_dir_field,
                     ft.Button(
-                        "Browse", icon=ft.Icons.FOLDER_OPEN, on_click=self._on_browse
+                        "Browse", icon=ft.Icons.FOLDER_OPEN, on_click=self._on_browse, style=BUTTON_CURSOR
                     ),
                     ft.Button(
-                        "Open", icon=ft.Icons.FOLDER, on_click=self._on_open_layout
+                        "Open", icon=ft.Icons.FOLDER, on_click=self._on_open_layout, style=BUTTON_CURSOR
                     ),
                     ft.Button(
-                        "Save", icon=ft.Icons.SAVE, on_click=self._on_save_layout
+                        "Save", icon=ft.Icons.SAVE, on_click=self._on_save_layout, style=BUTTON_CURSOR
                     ),
                     ft.FilledButton(
-                        "Generate", icon=ft.Icons.BUILD, on_click=self._on_generate
+                        "Generate", icon=ft.Icons.BUILD, on_click=self._on_generate, style=BUTTON_CURSOR
                     ),
                 ],
                 spacing=8,
@@ -2475,6 +2477,7 @@ if FLET_AVAILABLE:
                         bgcolor=ft.Colors.SURFACE_CONTAINER_HIGHEST,
                     ),
                     ft.IconButton(
+                        style=BUTTON_CURSOR,
                         icon=ft.Icons.DELETE,
                         icon_size=16,
                         width=32,
@@ -3235,7 +3238,7 @@ if FLET_AVAILABLE:
                 ),
                 actions=[
                     ft.TextButton("Cancel", on_click=on_cancel),
-                    ft.FilledButton("Overwrite", on_click=on_overwrite),
+                    ft.FilledButton("Overwrite", on_click=on_overwrite, style=BUTTON_CURSOR),
                 ],
             )
             self.page.show_dialog(dialog)
