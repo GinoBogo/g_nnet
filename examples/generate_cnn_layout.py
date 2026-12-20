@@ -1923,6 +1923,9 @@ if FLET_AVAILABLE:
             self.lr_decay_field = None
             self.lr_mult_field = None
             self.output_dir_field = None
+            self.left_panel = None
+            self.left_panel_width = 820
+            self.main_row = None
             self._preview_task = None
 
         # ---- model helpers ---------------------------------------------------
@@ -2149,7 +2152,7 @@ if FLET_AVAILABLE:
                     [ft.Button("+ Dense", on_click=self._add_dense)],
                 ),
             }
-            left_panel = ft.Container(
+            self.left_panel = ft.Container(
                 content=ft.Column(
                     [
                         self.sections["stages"]["view"],
@@ -2168,7 +2171,7 @@ if FLET_AVAILABLE:
                 border=ft.Border.all(1, ft.Colors.GREY_700),
                 border_radius=8,
                 padding=10,
-                width=820,
+                width=self.left_panel_width,
             )
             self._apply_section_state()
             self.network_view = ft.Container(expand=True)
@@ -2247,7 +2250,27 @@ if FLET_AVAILABLE:
                 border_radius=8,
                 padding=4,
             )
-            main_row = ft.Row([left_panel, right_panel], spacing=10, expand=True)
+            splitter = ft.GestureDetector(
+                mouse_cursor=ft.MouseCursor.RESIZE_LEFT_RIGHT,
+                drag_interval=30,
+                on_pan_update=self._on_splitter_drag,
+                content=ft.Container(
+                    width=14,
+                    alignment=ft.Alignment.CENTER,
+                    content=ft.Container(
+                        width=4,
+                        height=56,
+                        border_radius=2,
+                        bgcolor=ft.Colors.GREY_600,
+                    ),
+                ),
+            )
+            self.main_row = ft.Row(
+                [self.left_panel, splitter, right_panel],
+                spacing=0,
+                expand=True,
+                vertical_alignment=ft.CrossAxisAlignment.STRETCH,
+            )
             self.output_dir_field = make_text_field(
                 label="Output directory",
                 value=self.outdir_text,
@@ -2275,7 +2298,9 @@ if FLET_AVAILABLE:
             )
             self.page.add(
                 ft.Column(
-                    [header, top_row, main_row, bottom_row], spacing=10, expand=True
+                    [header, top_row, self.main_row, bottom_row],
+                    spacing=10,
+                    expand=True,
                 )
             )
             self.page.update()
@@ -3122,6 +3147,26 @@ if FLET_AVAILABLE:
             self._safe_update()
 
         # ---- dialogs ---------------------------------------------------------
+        def _on_splitter_drag(self, e):
+            """Resize the left panel when the splitter handle is dragged."""
+            delta = getattr(e, "delta_x", None)
+            if delta is None:
+                local_delta = getattr(e, "local_delta", None)
+                delta = getattr(local_delta, "x", 0) if local_delta else 0
+            new_width = self.left_panel_width + (delta or 0)
+            new_width = max(360, min(1200, new_width))
+            if new_width == self.left_panel_width or self.left_panel is None:
+                return
+            self.left_panel_width = new_width
+            self.left_panel.width = new_width
+            try:
+                if self.main_row is not None:
+                    self.main_row.update()
+                else:
+                    self.left_panel.update()
+            except Exception:  # noqa: BLE001, S110
+                pass
+
         def _safe_update(self):
             """Update the Flet page, ignoring shutdown errors."""
             try:
