@@ -31,11 +31,10 @@ try:
 except ImportError:
     FLET_AVAILABLE = False
 
-
 # ------------------------------------------------------------------------------
 # Constants
 # ------------------------------------------------------------------------------
-
+# Activation functions
 ACTIVATION_FUNCTIONS = [
     "LINEAR",
     "TANH",
@@ -50,11 +49,9 @@ ACTIVATION_FUNCTIONS = [
     "SIGMOID",
     "SOFTMAX",
 ]
-
 HIDDEN_DEFAULT = "LEAKY_RELU"
 CLASS_OUTPUT_DEFAULT = "SOFTMAX"
 REG_OUTPUT_DEFAULT = "LINEAR"
-
 AF_ARGS_INIT = {
     "LINEAR": ("{0.0f}", 1),
     "TANH": ("{0.0f}", 1),
@@ -69,17 +66,21 @@ AF_ARGS_INIT = {
     "SOFTMAX": ("{0.0f, 0.0f}", 2),
 }
 
+# Generated file names
 MLP_HEADER_NAME = "mlp_layout.h"
 MLP_SOURCE_NAME = "mlp_layout.c"
 
+# Layout file format
 LAYOUT_FILE_TYPE = "mlp-layout"
 LAYOUT_FILE_VERSION = 1
 DEFAULT_LAYOUT_FILE = "mlp_layout.json"
 
+# UI limits
 MAX_HIDDEN_LAYERS = 16
 MAX_NEURONS = 10000
 LARGE_LAYOUT_WARN_BYTES = 8 * 1024 * 1024
 
+# Display / styling
 MONO = "DejaVu Sans Mono"
 NET_ROWS = 9
 NET_COL_W = 96
@@ -91,7 +92,6 @@ SRC_SIZE = 14
 # ------------------------------------------------------------------------------
 # C templates
 # ------------------------------------------------------------------------------
-
 HEADER_H = """
 // -----------------------------------------------------------------------------
 // @file mlp_layout.h
@@ -123,32 +123,32 @@ extern g_neurons_t mlp_neurons[{n_resources}];
 extern float       OUT_YT[{out_size}];
 
 /**
- * @brief Build the page array describing all hidden/output pages.
- *
- * Each page binds inputs, weights, biases, gradients, velocities and
- * activations for one layer.
- *
- * @return the (g_pages_t){{page, SIZEOF(page)}} array describing all pages.
- */
+* @brief Build the page array describing all hidden/output pages.
+*
+* Each page binds inputs, weights, biases, gradients, velocities and
+* activations for one layer.
+*
+* @return the (g_pages_t){{page, SIZEOF(page)}} array describing all pages.
+*/
 g_pages_t mlp_layout_to_pages(void);
 
 /**
- * @brief Bind caller-owned resources to an MLP.
- *
- * Calls g_mlp_vtable() and points resources at mlp_layers/mlp_neurons. Call
- * before Create(); re-call after Destroy() before re-Create.
- *
- * @param net pointer to the MLP to configure.
- */
+* @brief Bind caller-owned resources to an MLP.
+*
+* Calls g_mlp_vtable() and points resources at mlp_layers/mlp_neurons. Call
+* before Create(); re-call after Destroy() before re-Create.
+*
+* @param net pointer to the MLP to configure.
+*/
 void mlp_layout_configure(g_mlp_t *net);
 
 /**
- * @brief Apply recommended runtime training defaults for this layout.
- *
- * Sets loss type, LR decay and LR multiplier. Call after mlp_layout_configure().
- *
- * @param net pointer to the MLP (may be NULL).
- */
+* @brief Apply recommended runtime training defaults for this layout.
+*
+* Sets loss type, LR decay and LR multiplier. Call after mlp_layout_configure().
+*
+* @param net pointer to the MLP (may be NULL).
+*/
 void mlp_layout_apply_training_defaults(g_mlp_t *net);
 
 #ifdef __cplusplus
@@ -178,61 +178,58 @@ HEADER_C = """
 g_page_t page[{n_pages}] = {{0}};
 
 /**
- * @brief Build the page array describing all hidden/output pages.
- *
- * Each page binds inputs, weights, biases, gradients, velocities and
- * activations for one layer.
- *
- * @return the (g_pages_t){{page, SIZEOF(page)}} array describing all pages.
- */
+* @brief Build the page array describing all hidden/output pages.
+*
+* Each page binds inputs, weights, biases, gradients, velocities and
+* activations for one layer.
+*
+* @return the (g_pages_t){{page, SIZEOF(page)}} array describing all pages.
+*/
 g_pages_t mlp_layout_to_pages(void) {{
 {neuron_init}
 {body}
-
-    return (g_pages_t){{.ptr = page, .len = SIZEOF(page)}};
+return (g_pages_t){{.ptr = page, .len = SIZEOF(page)}};
 }}
 
 /**
- * @brief Bind caller-owned resources to an MLP.
- *
- * Calls g_mlp_vtable() and points resources at mlp_layers/mlp_neurons. Call
- * before Create(); re-call after Destroy() before re-Create.
- *
- * @param net pointer to the MLP to configure.
- */
+* @brief Bind caller-owned resources to an MLP.
+*
+* Calls g_mlp_vtable() and points resources at mlp_layers/mlp_neurons. Call
+* before Create(); re-call after Destroy() before re-Create.
+*
+* @param net pointer to the MLP to configure.
+*/
 void mlp_layout_configure(g_mlp_t *net) {{
-    g_mlp_vtable(net);
-    net->resources.layers     = mlp_layers;
-    net->resources.neurons    = mlp_neurons;
-    net->resources.layers_len = SIZEOF(mlp_layers);
+g_mlp_vtable(net);
+net->resources.layers     = mlp_layers;
+net->resources.neurons    = mlp_neurons;
+net->resources.layers_len = SIZEOF(mlp_layers);
 }}
 
 /**
- * @brief Apply recommended runtime training defaults for this layout.
- *
- * Sets loss type, LR decay and LR multiplier. Call after mlp_layout_configure().
- *
- * @param net pointer to the MLP (may be NULL).
- */
+* @brief Apply recommended runtime training defaults for this layout.
+*
+* Sets loss type, LR decay and LR multiplier. Call after mlp_layout_configure().
+*
+* @param net pointer to the MLP (may be NULL).
+*/
 void mlp_layout_apply_training_defaults(g_mlp_t *net) {{
-    if (net == NULL) {{
-        return;
-    }}
-
-    net->loss_type     = MLP_LAYOUT_LOSS_TYPE;
-    net->lr_decay      = MLP_LAYOUT_LR_DECAY;
-    net->lr_multiplier = MLP_LAYOUT_LR_MULTIPLIER;
+if (net == NULL) {{
+return;
+}}
+net->loss_type     = MLP_LAYOUT_LOSS_TYPE;
+net->lr_decay      = MLP_LAYOUT_LR_DECAY;
+net->lr_multiplier = MLP_LAYOUT_LR_MULTIPLIER;
 }}
 
 // -----------------------------------------------------------------------------
 // End of File
 """
 
+
 # ------------------------------------------------------------------------------
 # Domain/model helpers
 # ------------------------------------------------------------------------------
-
-
 def recommend_hidden_sizes(n_inputs, n_outputs, n_hidden):
     """Return suggested hidden-layer sizes for the given network shape."""
     hidden = []
@@ -266,6 +263,16 @@ def recommend_loss(activations, task, explicit_loss=None):
     if task == "classification" and activations and activations[-1] == "SIGMOID":
         return "LOSS_MSE"
     return "LOSS_MSE"
+
+
+def estimate_float_bytes(layers):
+    """Estimate static float storage used by the layout."""
+    total = layers[0] + layers[-1]
+    for i in range(1, len(layers)):
+        n, prev = layers[i], layers[i - 1]
+        total += 2 * n * (prev + 1)
+        total += 4 * n
+    return total * 4
 
 
 def validate_setup(
@@ -318,8 +325,6 @@ def validate_setup(
 # ------------------------------------------------------------------------------
 # Code generation
 # ------------------------------------------------------------------------------
-
-
 def generate_data_arrays(layers, activations, learning_rates, momentums, lr_bases=None):
     """Generate C data-array declarations for the MLP layout."""
     n_layers = len(layers)
@@ -552,8 +557,6 @@ def write_outputs(output_dir, header, source, overwrite=False):
 # ------------------------------------------------------------------------------
 # Layout files (JSON)
 # ------------------------------------------------------------------------------
-
-
 def _json_int(value):
     """Parse a JSON value as an integer, or return None."""
     if isinstance(value, bool):
@@ -660,11 +663,9 @@ def _json_numbers(data, key, count, default, valid, rule):
 def layout_from_dict(data):
     """Validate and normalize a layout dictionary."""
     _check_header(data)
-
     task = data.get("task", "classification")
     if task not in ("classification", "regression"):
         raise ValueError('"task" must be "classification" or "regression".')
-
     raw_layers = data.get("layers")
     if not isinstance(raw_layers, list) or len(raw_layers) < 2:
         raise ValueError(
@@ -677,7 +678,6 @@ def layout_from_dict(data):
             raise ValueError(f'"layers" entry {i} must be a whole number >= 1.')
         layers.append(n)
     n_pages = len(layers) - 1
-
     raw_acts = data.get("activations")
     if raw_acts is None:
         activations = [HIDDEN_DEFAULT] * (n_pages - 1) + [
@@ -696,7 +696,6 @@ def layout_from_dict(data):
                     + ", ".join(ACTIVATION_FUNCTIONS)
                     + "."
                 )
-
     learning_rates = _json_numbers(
         data, "learning_rates", n_pages, 0.01, lambda v: v >= 0, "a number >= 0"
     )
@@ -721,13 +720,11 @@ def layout_from_dict(data):
             "a number >= 0",
         )
     )
-
     loss = data.get("loss")
     if isinstance(loss, str) and loss.strip().lower() == "auto":
         loss = None
     if loss is not None and loss not in ("LOSS_MSE", "LOSS_CROSS_ENTROPY"):
         raise ValueError('"loss" must be "auto", "LOSS_MSE" or "LOSS_CROSS_ENTROPY".')
-
     training = _read_training_keys(
         data,
         [
@@ -778,10 +775,8 @@ def layout_to_dict(
 
 
 # ------------------------------------------------------------------------------
-# CLI wizard (text prompts) - unchanged
+# CLI wizard (text prompts)
 # ------------------------------------------------------------------------------
-
-
 def _ask_int(prompt, min_value=1, default=None):
     """Prompt for an integer value with optional minimum/default."""
     while True:
@@ -867,10 +862,8 @@ def prompt_easy(task_hint="classification"):
         min_value=1,
     )
     n_hidden = _ask_int("How many hidden layers?", min_value=0, default=1)
-
     hidden = recommend_hidden_sizes(n_inputs, n_outputs, n_hidden)
     layers = [n_inputs] + hidden + [n_outputs]
-
     print(
         "\nChoose activation functions (press Enter to accept the suggested default):"
     )
@@ -898,7 +891,6 @@ def prompt_easy(task_hint="classification"):
     )
     learning_rates = [0.01 for _ in activations]
     momentums = [0.0 for _ in activations]
-
     print("\nProposed layout:")
     print(f"  layers:      {','.join(str(x) for x in layers)}")
     print(f"  activations: {','.join(activations)}")
@@ -908,10 +900,8 @@ def prompt_easy(task_hint="classification"):
         print("  note: SOFTMAX output + CROSS_ENTROPY loss is recommended.")
     else:
         print("  note: MSE loss is recommended for this setup.")
-
     if _ask_choice("Use this proposal?", ["y", "n"], "y") == "y":
         return layers, activations, learning_rates, momentums, task
-
     print("\nSwitching to manual setup.\n")
     layers = prompt_layers()
     activations = prompt_activations(len(layers) - 1, task=task)
@@ -1001,8 +991,6 @@ def prompt_momentums(n_hidden_output):
 # ------------------------------------------------------------------------------
 # Shared UI helpers
 # ------------------------------------------------------------------------------
-
-
 def _to_int(text):
     """Parse text as an integer, or return None."""
     try:
@@ -1023,16 +1011,6 @@ def _coerce_float(value):
 def _to_float(text):
     """Parse text as a finite float, or return None."""
     return _coerce_float(text)
-
-
-def estimate_float_bytes(layers):
-    """Estimate static float storage used by the layout."""
-    total = layers[0] + layers[-1]
-    for i in range(1, len(layers)):
-        n, prev = layers[i], layers[i - 1]
-        total += 2 * n * (prev + 1)
-        total += 4 * n
-    return total * 4
 
 
 def check_ui_limits(data):
@@ -1066,7 +1044,6 @@ def render_network_flet(layers, activations):
             cells = ["●"] * half + ["⋮"] + ["●"] * half
         pad = NET_ROWS - len(cells)
         columns.append([""] * (pad // 2) + cells + [""] * (pad - pad // 2))
-
     arrow_row = NET_ROWS // 2
 
     def cell(content, width, color=None, bold=False, size=NET_SIZE):
@@ -1100,7 +1077,6 @@ def render_network_flet(layers, activations):
         rows.append(
             ft.Row(row_controls, spacing=0, alignment=ft.MainAxisAlignment.START)
         )
-
     # Numbers row
     num_controls = []
     for j, n in enumerate(layers):
@@ -1108,7 +1084,6 @@ def render_network_flet(layers, activations):
         if j < last:
             num_controls.append(cell("", NET_GAP_W))
     rows.append(ft.Row(num_controls, spacing=0, alignment=ft.MainAxisAlignment.START))
-
     # Labels row
     label_controls = []
     for j in range(len(layers)):
@@ -1117,7 +1092,6 @@ def render_network_flet(layers, activations):
         if j < last:
             label_controls.append(cell("", NET_GAP_W))
     rows.append(ft.Row(label_controls, spacing=0, alignment=ft.MainAxisAlignment.START))
-
     # Activations row
     act_controls = []
     for j in range(len(layers)):
@@ -1126,7 +1100,6 @@ def render_network_flet(layers, activations):
         if j < last:
             act_controls.append(cell("", NET_GAP_W))
     rows.append(ft.Row(act_controls, spacing=0, alignment=ft.MainAxisAlignment.START))
-
     return ft.Column(rows, spacing=2, tight=True)
 
 
@@ -1185,7 +1158,6 @@ def highlight_c_code(code):
         "g_neuron_t",
         "g_act_func_type_t",
     }
-
     token_re = re.compile(
         r"(?P<comment>//[^\n]*|/\*.*?\*/)"
         r"|(?P<preproc>^\s*#\s*\w+)"
@@ -1196,7 +1168,6 @@ def highlight_c_code(code):
         r"|(?P<other>.)",
         re.MULTILINE | re.DOTALL,
     )
-
     spans = []
     for m in token_re.finditer(code):
         kind = m.lastgroup
@@ -1265,7 +1236,6 @@ def make_dropdown(**kwargs):
 # ------------------------------------------------------------------------------
 # Flet UI
 # ------------------------------------------------------------------------------
-
 if FLET_AVAILABLE:
 
     class MlpLayoutFletApp:
@@ -1275,7 +1245,6 @@ if FLET_AVAILABLE:
             """Initialize UI state, controls, and layout defaults."""
             self.page = page
             self.args = args
-
             # ---- model state -------------------------------------------------
             self.task_name = args.task or "classification"
             self.loss_choice = args.loss or "auto"
@@ -1287,23 +1256,19 @@ if FLET_AVAILABLE:
             )
             self.outdir_text = args.output_dir or "."
             self.overwrite_default = bool(args.overwrite)
-
             self.layer_rows = [
                 self._new_row(4, None),
                 self._new_row(8, HIDDEN_DEFAULT),
                 self._new_row(3, default_output_activation(self.task_name, 3)),
             ]
-
             if loaded:
                 self._adopt(loaded)
-
             self.layout_path = (
                 os.path.abspath(args.load) if getattr(args, "load", None) else None
             )
             self.save_default = (
                 os.path.abspath(args.save) if getattr(args, "save", None) else None
             )
-
             # ---- control references ------------------------------------------
             self.neuron_fields = {}
             self.act_dropdowns = {}
@@ -1325,7 +1290,6 @@ if FLET_AVAILABLE:
             self._preview_task = None
 
         # ---- model helpers ---------------------------------------------------
-
         @staticmethod
         def _new_row(neurons, activation):
             """Create a default layer-row state dictionary."""
@@ -1361,13 +1325,11 @@ if FLET_AVAILABLE:
             self.layer_rows = rows
 
         # ---- build -----------------------------------------------------------
-
         def build(self):
             """Build and attach the Flet UI controls."""
             self.page.title = "MLP layout generator"
             self.page.theme_mode = ft.ThemeMode.DARK
             self.page.padding = 10
-
             try:
                 self.page.window.width = 1400
                 self.page.window.height = 900
@@ -1375,10 +1337,8 @@ if FLET_AVAILABLE:
             except AttributeError:
                 self.page.window_width = 1400
                 self.page.window_height = 900
-
             self.file_picker = ft.FilePicker()
             self.page.services.append(self.file_picker)
-
             # -- header --
             header = ft.Column(
                 [
@@ -1391,7 +1351,6 @@ if FLET_AVAILABLE:
                 ],
                 spacing=0,
             )
-
             # -- top fields --
             self.task_dropdown = make_dropdown(
                 label="Task",
@@ -1442,11 +1401,9 @@ if FLET_AVAILABLE:
                 ],
                 spacing=10,
             )
-
             # -- left panel (layers) --
             self.layer_rows_column = ft.Column(spacing=4, scroll=ft.ScrollMode.AUTO)
             self.status_text = ft.Text("", size=13, font_family=MONO)
-
             column_header = ft.Row(
                 [
                     ft.Text("Layer", width=80, color=ft.Colors.GREY_500, size=12),
@@ -1458,7 +1415,6 @@ if FLET_AVAILABLE:
                 ],
                 spacing=8,
             )
-
             left_panel = ft.Container(
                 content=ft.Column(
                     [
@@ -1481,7 +1437,6 @@ if FLET_AVAILABLE:
                 padding=10,
                 width=760,
             )
-
             # -- right panel (tabs) --
             self.network_view = ft.Container(expand=True)
             self.h_view = ft.Text(
@@ -1500,7 +1455,6 @@ if FLET_AVAILABLE:
                 no_wrap=True,
                 color="#F6F3E8",
             )
-
             right_tabs = ft.Tabs(
                 length=3,
                 selected_index=0,
@@ -1602,9 +1556,7 @@ if FLET_AVAILABLE:
                 border_radius=8,
                 padding=4,
             )
-
             main_row = ft.Row([left_panel, right_panel], spacing=10, expand=True)
-
             # -- bottom bar --
             self.output_dir_field = make_text_field(
                 label="Output directory",
@@ -1634,7 +1586,6 @@ if FLET_AVAILABLE:
                 spacing=8,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
             )
-
             self.page.add(
                 ft.Column(
                     [header, top_row, main_row, bottom_row],
@@ -1643,18 +1594,15 @@ if FLET_AVAILABLE:
                 )
             )
             self.page.update()
-
             self._rebuild_layer_rows()
             self._schedule_preview()
 
         # ---- layer row controls ----------------------------------------------
-
         def _make_layer_row(self, i):
             """Create Flet controls for one layer row."""
             row = self.layer_rows[i]
             last = len(self.layer_rows) - 1
             name = "Input" if i == 0 else ("Output" if i == last else f"Hidden {i}")
-
             neu_field = make_text_field(
                 value=row["neurons"],
                 width=90,
@@ -1663,12 +1611,10 @@ if FLET_AVAILABLE:
                 text_size=12,
             )
             self.neuron_fields[i] = neu_field
-
             controls = [
                 ft.Container(ft.Text(name, size=12), width=80),
                 neu_field,
             ]
-
             if i == 0:
                 controls.append(
                     ft.Container(
@@ -1689,7 +1635,6 @@ if FLET_AVAILABLE:
                     content_padding=8,
                 )
                 self.act_dropdowns[i] = dd
-
                 lr_field = make_text_field(
                     value=row["lr"],
                     width=110,
@@ -1698,7 +1643,6 @@ if FLET_AVAILABLE:
                     text_size=12,
                 )
                 self.lr_fields[i] = lr_field
-
                 lr_base_field = make_text_field(
                     value=row["lr_base"],
                     width=110,
@@ -1707,7 +1651,6 @@ if FLET_AVAILABLE:
                     text_size=12,
                 )
                 self.lr_base_fields[i] = lr_base_field
-
                 mom_field = make_text_field(
                     value=row["mom"],
                     width=110,
@@ -1716,12 +1659,10 @@ if FLET_AVAILABLE:
                     text_size=12,
                 )
                 self.mom_fields[i] = mom_field
-
                 controls.append(dd)
                 controls.append(lr_field)
                 controls.append(lr_base_field)
                 controls.append(mom_field)
-
             return ft.Row(
                 controls, spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER
             )
@@ -1736,7 +1677,7 @@ if FLET_AVAILABLE:
             controls = [self._make_layer_row(i) for i in range(len(self.layer_rows))]
             if self.layer_rows_column is not None:
                 self.layer_rows_column.controls = controls
-                self._safe_update()
+            self._safe_update()
 
         def _sync_from_controls(self):
             """Copy current control values back into row state."""
@@ -1757,7 +1698,6 @@ if FLET_AVAILABLE:
                     self.layer_rows[i]["mom"] = field.value
 
         # ---- field change handlers -------------------------------------------
-
         def _on_task_change(self, e):
             """Handle task selection changes."""
             self.task_name = e.control.value
@@ -1831,7 +1771,6 @@ if FLET_AVAILABLE:
             self._schedule_preview()
 
         # ---- Suggest ---------------------------------------------------------
-
         def _on_suggest(self, e):
             """Apply suggested hidden-layer sizes and defaults."""
             self._sync_from_controls()
@@ -1853,7 +1792,6 @@ if FLET_AVAILABLE:
             self._schedule_preview()
 
         # ---- preview ---------------------------------------------------------
-
         def _schedule_preview(self):
             """Schedule a debounced preview refresh."""
             try:
@@ -1876,7 +1814,6 @@ if FLET_AVAILABLE:
             if self.status_text is None:
                 return
             params, errors = self.collect()
-
             if errors:
                 lines = []
                 for msg in errors[:6]:
@@ -1898,14 +1835,12 @@ if FLET_AVAILABLE:
                 self.c_view.value = message
                 self._safe_update()
                 return
-
             layers = params["layers"]
             weights = sum(
                 layers[i] * (layers[i - 1] + 1) for i in range(1, len(layers))
             )
             kib = estimate_float_bytes(layers) / 1024
             origin = "chosen by you" if self.loss_choice != "auto" else "recommended"
-
             lines = [
                 "✔ Ready: use Generate, Open, or Save buttons below.",
                 f"Loss: {params['loss']} ({origin})",
@@ -1916,11 +1851,9 @@ if FLET_AVAILABLE:
                 lines.append(f"⚠ {warning}")
             self.status_text.value = "\n".join(lines)
             self.status_text.color = ft.Colors.GREEN_400
-
             self.network_view.content = render_network_flet(
                 layers, params["activations"]
             )
-
             header, source = render_files(
                 layers,
                 params["activations"],
@@ -1937,11 +1870,9 @@ if FLET_AVAILABLE:
             self.h_view.spans = highlight_c_code(h_text)
             self.c_view.value = None
             self.c_view.spans = highlight_c_code(c_text)
-
             self._safe_update()
 
         # ---- validation ------------------------------------------------------
-
         def collect(self):
             """Collect and validate UI values into layout parameters."""
             errors = []
@@ -1980,7 +1911,6 @@ if FLET_AVAILABLE:
                     errors.append(f"{name}: momentum must be at least 0 and below 1.")
                     mom = 0.0
                 momentums.append(mom)
-
             lr_decay = _to_float(
                 self.lr_decay_field.value if self.lr_decay_field else "1"
             )
@@ -1993,7 +1923,6 @@ if FLET_AVAILABLE:
                 errors.append("LR multiplier must be a number greater than 0.")
             if errors:
                 return None, errors
-
             loss = recommend_loss(
                 activations,
                 self.task_name,
@@ -2023,7 +1952,6 @@ if FLET_AVAILABLE:
             }, []
 
         # ---- dialogs ---------------------------------------------------------
-
         def _safe_update(self):
             """Update the Flet page, ignoring shutdown errors."""
             try:
@@ -2094,7 +2022,6 @@ if FLET_AVAILABLE:
             self.page.show_dialog(dialog)
 
         # ---- file actions ----------------------------------------------------
-
         def _picker_start_dir(self):
             """Return the initial directory for file dialogs."""
             if self.layout_path:
@@ -2261,7 +2188,6 @@ if FLET_AVAILABLE:
     # --------------------------------------------------------------------------
     # Entrypoint for the Flet UI
     # --------------------------------------------------------------------------
-
     def run_flet(args, loaded=None):
         """Launch the Flet UI application."""
 
@@ -2276,8 +2202,6 @@ if FLET_AVAILABLE:
 # ------------------------------------------------------------------------------
 # Entrypoints
 # ------------------------------------------------------------------------------
-
-
 def flet_available(fallback="the text wizard"):
     """Report Flet availability and print a fallback hint."""
     if not FLET_AVAILABLE:
@@ -2377,7 +2301,6 @@ def main():
         help="Replace existing mlp_layout.h/.c files (default: refuse)",
     )
     args = parser.parse_args()
-
     loaded = None
     if args.load:
         if args.layers or args.activations or args.momentums:
@@ -2429,7 +2352,6 @@ def main():
             args.lr_decay = 1.0
         if args.lr_multiplier is None:
             args.lr_multiplier = 1.0
-
     if (
         not args.layers
         and not args.manual
@@ -2443,9 +2365,7 @@ def main():
                 parser.error(f"{args.load}: {exc}")
         run_flet(args, loaded)
         return
-
     print("MLP Layout Generator (.h/.c)")
-
     if loaded:
         layers = loaded["layers"]
         activations = loaded["activations"]
@@ -2461,7 +2381,6 @@ def main():
         if len(layers) < 2 or any(n < 1 for n in layers):
             parser.error("--layers needs at least 2 layers with at least 1 neuron each")
         n_pages = len(layers) - 1
-
         if args.activations:
             activations = [a.strip().upper() for a in args.activations.split(",")]
         else:
@@ -2476,7 +2395,6 @@ def main():
             parser.error(
                 f"--activations needs {n_pages} names from: {', '.join(ACTIVATION_FUNCTIONS)}"
             )
-
         if args.learning_rates:
             try:
                 learning_rates = [float(x) for x in args.learning_rates.split(",")]
@@ -2486,7 +2404,6 @@ def main():
             learning_rates = [0.01] * n_pages
         if len(learning_rates) != n_pages:
             parser.error(f"--learning-rates needs {n_pages} values")
-
         if args.momentums:
             try:
                 momentums = [float(x) for x in args.momentums.split(",")]
@@ -2508,7 +2425,6 @@ def main():
             layers, activations, learning_rates, momentums, task = prompt_easy(
                 args.task
             )
-
     if loaded is not None:
         lr_bases = loaded["lr_bases"]
     else:
@@ -2518,10 +2434,9 @@ def main():
             lr_bases = [float(x) for x in args.lr_bases.split(",")]
         except ValueError:
             parser.error("--lr-bases must be comma-separated numbers")
-        n_pages = len(layers) - 1
-        if len(lr_bases) != n_pages:
-            parser.error(f"--lr-bases needs {n_pages} values")
-
+    n_pages = len(layers) - 1
+    if len(lr_bases) != n_pages:
+        parser.error(f"--lr-bases needs {n_pages} values")
     loss_type = recommend_loss(activations, task, args.loss)
     try:
         warnings = validate_setup(
@@ -2531,7 +2446,6 @@ def main():
         parser.error(str(exc))
     for w in warnings:
         print(f"Warning: {w}")
-
     if args.save:
         try:
             save_layout_file(
@@ -2551,7 +2465,6 @@ def main():
         except OSError as exc:
             parser.error(f"could not write {args.save}: {exc}")
         print(f"Network parameters saved to '{args.save}'.")
-
     header, source = render_files(
         layers,
         activations,
