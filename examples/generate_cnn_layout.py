@@ -60,7 +60,13 @@ PRESETS = {
             },
             {"kind": "pool", "k": (2, 2), "s": (2, 2)},
         ],
-        "dense_layers": [(16, "GELU", 0.005), (3, "SOFTMAX", 0.01)],
+        "layers": [32, 16, 3],
+        "activations": ["GELU", "SOFTMAX"],
+        "learning_rates": [0.005, 0.01],
+        "momentums": [0.0, 0.0],
+        "lr_bases": [0.005, 0.01],
+        "task": "classification",
+        "loss": "auto",
         "momentum": 0.0,
         "lr_decay": 1.0,
         "lr_multiplier": 1.0,
@@ -81,6 +87,7 @@ CONV_ACTIVATIONS = {
     "SIGMOID",
 }
 DENSE_ACTIVATIONS = CONV_ACTIVATIONS | {"PRELU", "SOFTMAX"}
+HIDDEN_DEFAULT = "LEAKY_RELU"
 AF_ARGS_INIT = {
     "LINEAR": ("{0.0f}", 1),
     "TANH": ("{0.0f}", 1),
@@ -122,13 +129,6 @@ SRC_SIZE = 14
 GEOMETRY_KERNELS = ["1x1", "3x3", "5x5"]
 POOL_KERNELS = ["2x2", "3x3"]
 STRIDES = ["1x1", "2x2"]
-
-# Next steps shown after generating the C files
-NEXT_STEPS_C = [
-    "  1) cnn_layout_t layout; cnn_layout_init(&layout);  /* applies training defaults */",
-    "  2) layout.cnn.Init_Weights_Seeded(&layout.cnn, 0.0f, 1234u);",
-    "  3) Train with layout.cnn.Step_* per sample; destroy with cnn_layout_destroy(&layout).",
-]
 
 # ------------------------------------------------------------------------------
 # C templates
@@ -238,13 +238,91 @@ def out_dim(size, kernel, padding, stride):
     return (total // stride) + 1
 
 
-def recommend_loss(dense_layers):
+def recommend_loss(activations):
     """Return the recommended loss for the dense head."""
-    if not dense_layers:
+    if not activations or str(activations[-1]).upper() != "SOFTMAX":
         return "LOSS_MSE"
-    last = dense_layers[-1]
-    af = last.get("af") if isinstance(last, dict) else last[1]
-    return "LOSS_CROSS_ENTROPY" if str(af).upper() == "SOFTMAX" else "LOSS_MSE"
+    return "LOSS_CROSS_ENTROPY"
+
+
+def default_output_activation(task, n_outputs):
+    """Return the default output activation for the task and output count."""
+    if task == "classification":
+        return "SOFTMAX" if n_outputs > 1 else "SIGMOID"
+    return "LINEAR"
+
+
+def parse_dense_spec(data):
+    """Read and validate the MLP-style dense head keys from a layout dict.
+
+    Returns a dict with keys: layers, activations, learning_rates,
+    momentums, lr_bases, task, loss.
+    """
+    raw_layers = data.get("layers")
+    if not isinstance(raw_layers, list) or len(raw_layers) < 2:
+        raise ValueError(
+            '"layers" must list at least 2 neuron counts, input first and output last.'
+        )
+    layers = []
+    for i, item in enumerate(raw_layers, 1):
+        n = _json_int(item)
+        if n is None or n < 1:
+            raise ValueError(f'"layers" entry {i} must be a whole number >= 1.')
+        layers.append(n)
+    n_pages = len(layers) - 1
+    task = data.get("task", "classification")
+    if task not in ("classification", "regression"):
+        raise ValueError('"task" must be "classification" or "regression".')
+    raw_acts = data.get("activations")
+    if raw_acts is None:
+        activations = [HIDDEN_DEFAULT] * (n_pages - 1) + [
+            default_output_activation(task, layers[-1])
+        ]
+    else:
+        if not isinstance(raw_acts, list) or len(raw_acts) != n_pages:
+            raise ValueError(
+                f'"activations" must list {n_pages} names (hidden layers, then output).'
+            )
+        activations = [str(a).strip().upper() for a in raw_acts]
+        for name in activations:
+            if name not in DENSE_ACTIVATIONS:
+                raise ValueError(
+                    f'unknown activation "{name}"; use one of: '
+                    + ", ".join(sorted(DENSE_ACTIVATIONS))
+                    + "."
+                )
+    learning_rates = _json_numbers(
+        data, "learning_rates", n_pages, 0.01, lambda v: v >= 0, "a number >= 0"
+    )
+    momentums = _json_numbers(
+        data,
+        "momentums",
+        n_pages,
+        0.0,
+        lambda v: 0 <= v < 1,
+        "a number from 0 up to (not including) 1",
+    )
+    raw_lr_bases = data.get("lr_bases")
+    if raw_lr_bases is None:
+        lr_bases = list(learning_rates)
+    else:
+        lr_bases = _json_numbers(
+            data, "lr_bases", n_pages, 0.0, lambda v: v >= 0, "a number >= 0"
+        )
+    loss = data.get("loss", "auto")
+    if isinstance(loss, str) and loss.strip().lower() == "auto":
+        loss = None
+    if loss is not None and loss not in ("LOSS_MSE", "LOSS_CROSS_ENTROPY"):
+        raise ValueError('"loss" must be "auto", "LOSS_MSE" or "LOSS_CROSS_ENTROPY".')
+    return {
+        "layers": layers,
+        "activations": activations,
+        "learning_rates": learning_rates,
+        "momentums": momentums,
+        "lr_bases": lr_bases,
+        "task": task,
+        "loss": loss,
+    }
 
 
 def build_plan(
@@ -368,33 +446,27 @@ def build_plan(
         shape = stage["out_shape"]
     if not stages:
         raise ValueError("Add at least one CNN stage (conv or pool).")
-    if len(dense_layers) < 2:
+    if not isinstance(dense_layers, dict):
+        raise TypeError(
+            "build_plan expects a dense head spec dictionary with 'layers', "
+            "'activations', 'learning_rates', 'momentums' and 'lr_bases'."
+        )
+    spec = parse_dense_spec(dense_layers)
+    feature_len = shape[0] * shape[1] * shape[2]
+    if spec["layers"][0] != feature_len:
         raise ValueError(
-            "Dense head needs at least two layers: one hidden layer and one output layer."
+            f"layers[0] must match the CNN feature size {feature_len}; "
+            f"got {spec['layers'][0]}."
         )
     dense = []
-    dense_in = shape[0] * shape[1] * shape[2]
-    for di, item in enumerate(dense_layers):
-        where = (
-            "Output dense layer"
-            if di == len(dense_layers) - 1
-            else f"Hidden dense layer {di + 1}"
-        )
-        neurons = _coerce_positive_int(item[0])
-        if neurons is None:
-            raise ValueError(f"{where}: neurons must be a whole number of at least 1.")
-        af = str(item[1]).upper()
-        if af not in DENSE_ACTIVATIONS:
-            raise ValueError(f"{where}: unsupported activation '{af}'.")
-        lr = _coerce_float(item[2])
-        if lr is None or lr < 0:
-            raise ValueError(f"{where}: learning rate must be finite and >= 0.")
-        lr_base = _coerce_float(item[4]) if len(item) > 4 else lr
-        if lr_base is None or lr_base < 0:
-            raise ValueError(f"{where}: LR base must be finite and >= 0.")
-        mom = _coerce_float(item[3]) if len(item) > 3 else base_momentum
-        if mom is None or not 0 <= mom < 1:
-            raise ValueError(f"{where}: momentum must be finite and in [0, 1).")
+    dense_in = feature_len
+    n_dense = len(spec["layers"]) - 1
+    for i in range(n_dense):
+        neurons = spec["layers"][i + 1]
+        af = spec["activations"][i]
+        lr = spec["learning_rates"][i]
+        mom = spec["momentums"][i]
+        lr_base = spec["lr_bases"][i]
         af_args_init, af_args_len = AF_ARGS_INIT[af]
         dense.append(
             {
@@ -410,6 +482,26 @@ def build_plan(
         )
         dense_in = neurons
     return stages, dense, shape
+
+
+def _stages_feature_len(input_shape, stages):
+    """Return the flattened size of the CNN stage output."""
+    shape = tuple(input_shape)
+    for spec in stages:
+        if spec["kind"] == "conv":
+            kh, kw = spec["k"]
+            sh, sw = spec["s"]
+            ph, pw = spec["p"]
+            out_h = out_dim(shape[1], kh, ph, sh)
+            out_w = out_dim(shape[2], kw, pw, sw)
+            shape = (spec["out_c"], out_h, out_w)
+        else:
+            kh, kw = spec["k"]
+            sh, sw = spec["s"]
+            out_h = out_dim(shape[1], kh, 0, sh)
+            out_w = out_dim(shape[2], kw, 0, sw)
+            shape = (shape[0], out_h, out_w)
+    return shape[0] * shape[1] * shape[2]
 
 
 def recommend_topology(image_type, height, width, n_classes, complexity="small"):
@@ -445,7 +537,14 @@ def recommend_topology(image_type, height, width, n_classes, complexity="small")
         },
         {"kind": "pool", "k": (2, 2), "s": (2, 2)},
     ]
-    dense_layers = [(dense_hidden, "GELU", 0.005), (n_classes, "SOFTMAX", 0.01)]
+    feature_len = _stages_feature_len(input_shape, cnn_stages)
+    dense_layers = {
+        "layers": [feature_len, dense_hidden, n_classes],
+        "activations": ["GELU", "SOFTMAX"],
+        "learning_rates": [0.005, 0.01],
+        "momentums": [0.0, 0.0],
+        "lr_bases": [0.005, 0.01],
+    }
     try:
         build_plan(input_shape, cnn_stages, dense_layers)
     except ValueError:
@@ -461,7 +560,14 @@ def recommend_topology(image_type, height, width, n_classes, complexity="small")
             },
             {"kind": "pool", "k": (2, 2), "s": (2, 2)},
         ]
-        dense_layers = [(16, "GELU", 0.005), (n_classes, "SOFTMAX", 0.01)]
+        feature_len = _stages_feature_len(input_shape, cnn_stages)
+        dense_layers = {
+            "layers": [feature_len, 16, n_classes],
+            "activations": ["GELU", "SOFTMAX"],
+            "learning_rates": [0.005, 0.01],
+            "momentums": [0.0, 0.0],
+            "lr_bases": [0.005, 0.01],
+        }
         build_plan(input_shape, cnn_stages, dense_layers)
     return input_shape, cnn_stages, dense_layers
 
@@ -992,18 +1098,22 @@ def print_plan_summary(input_shape, stages, dense):
 #     {"kind": "conv", "filters": 4, "kernel": [3, 3], "stride": [1, 1], "padding": "same", "activation": "GELU", "learning_rate": 0.002},
 #     {"kind": "pool", "kernel": [2, 2], "stride": [2, 2]}
 #   ],
-#   "dense_layers": [
-#     {"neurons": 16, "activation": "GELU", "learning_rate": 0.005},
-#     {"neurons": 3, "activation": "SOFTMAX", "learning_rate": 0.01}
-#   ],
+#   "layers": [32, 16, 3],
+#   "activations": ["GELU", "SOFTMAX"],
+#   "learning_rates": [0.005, 0.01],
+#   "momentums": [0.0, 0.0],
+#   "lr_bases": [0.005, 0.01],
+#   "task": "classification",
+#   "loss": "auto",
 #   "momentum": 0.0,
 #   "lr_decay": 1.0,
 #   "lr_multiplier": 1.0
 # }
 #
 # "input_shape" is [channels, height, width]; "padding" is "same", "valid" or a
-# pair such as [1, 1]. "input_shape", "cnn_stages" and "dense_layers" are
-# required; everything else falls back to the defaults shown above.
+# pair such as [1, 1]. "input_shape" and "cnn_stages" are required; "layers",
+# "activations", "learning_rates", "momentums" and "lr_bases" are the dense
+# head (MLP-style, same keys as generate_mlp_layout.py) and default as shown.
 def _json_int(value):
     """Whole number from a JSON value (8 or 8.0), else None."""
     if isinstance(value, bool):
@@ -1024,6 +1134,24 @@ def _json_float(value):
     except OverflowError:
         return None
     return number if math.isfinite(number) else None
+
+
+def _json_numbers(data, key, count, default, valid, rule):
+    """Read a fixed-length numeric list from layout JSON."""
+    raw = data.get(key)
+    if raw is None:
+        return [default] * count
+    if not isinstance(raw, list) or len(raw) != count:
+        raise ValueError(
+            f'"{key}" must list {count} numbers (hidden layers, then output).'
+        )
+    values = []
+    for i, item in enumerate(raw, 1):
+        number = _json_float(item)
+        if number is None or not valid(number):
+            raise ValueError(f'"{key}" entry {i} must be {rule}.')
+        values.append(number)
+    return values
 
 
 def _check_header(data):
@@ -1229,43 +1357,23 @@ def layout_from_dict(data):
         )
         for i, item in enumerate(raw_stages, 1)
     ]
-    raw_dense = data.get("dense_layers")
-    if not isinstance(raw_dense, list) or not raw_dense:
+    spec = parse_dense_spec(data)
+    feature_len = _stages_feature_len(tuple(dims), stages)
+    if spec["layers"][0] != feature_len:
         raise ValueError(
-            '"dense_layers" must be a non-empty list (hidden layers, then output).'
+            f"layers[0] must match the CNN feature size {feature_len}; "
+            f"got {spec['layers'][0]}."
         )
-    dense = []
-    for i, item in enumerate(raw_dense, 1):
-        label = f'"dense_layers" entry {i}'
-        if not isinstance(item, dict):
-            raise TypeError(f"{label} must be an object.")
-        neurons = _json_int(item.get("neurons"))
-        if neurons is None or neurons < 1:
-            raise ValueError(f'{label}: "neurons" must be a whole number >= 1.')
-        af = str(item.get("activation", "GELU")).strip().upper()
-        if af not in DENSE_ACTIVATIONS:
-            raise ValueError(
-                f'{label}: unknown activation "{af}"; use one of: '
-                + ", ".join(sorted(DENSE_ACTIVATIONS))
-                + "."
-            )
-        default_lr = 0.01 if i == len(raw_dense) else 0.005
-        lr = _json_float(item.get("learning_rate", default_lr))
-        if lr is None or lr < 0:
-            raise ValueError(f'{label}: "learning_rate" must be a number >= 0.')
-        momentum = _json_float(item.get("momentum", training["momentum"]))
-        if momentum is None or not 0 <= momentum < 1:
-            raise ValueError(
-                f'{label}: "momentum" must be a number from 0 up to (not including) 1.'
-            )
-        lr_base = _json_float(item.get("lr_base", lr))
-        if lr_base is None or lr_base < 0:
-            raise ValueError(f'{label}: "lr_base" must be a number >= 0.')
-        dense.append((neurons, af, lr, momentum, lr_base))
     return {
         "input_shape": tuple(dims),
         "cnn_stages": stages,
-        "dense_layers": dense,
+        "layers": spec["layers"],
+        "activations": spec["activations"],
+        "learning_rates": spec["learning_rates"],
+        "momentums": spec["momentums"],
+        "lr_bases": spec["lr_bases"],
+        "task": spec["task"],
+        "loss": spec["loss"],
         "momentum": training["momentum"],
         "lr_decay": training["lr_decay"],
         "lr_multiplier": training["lr_multiplier"],
@@ -1282,10 +1390,10 @@ def _padding_name(p, k):
     return list(p)
 
 
-def layout_to_dict(
-    input_shape, cnn_stages, dense_layers, momentum=0.0, lr_decay=1.0, lr_multiplier=1.0
-):
+def layout_to_dict(data):
     """Network parameters as a JSON-ready dict (inverse of layout_from_dict)."""
+    input_shape = data["input_shape"]
+    cnn_stages = data["cnn_stages"]
     stages = []
     for s in cnn_stages:
         if s["kind"] == "conv":
@@ -1299,38 +1407,40 @@ def layout_to_dict(
                     "activation": str(s["af"]).upper(),
                     "learning_rate": float(s["lr"]),
                     "lr_base": float(s.get("lr_base", s["lr"])),
-                    "momentum": float(s.get("momentum", momentum)),
-                    "lr_decay": float(s.get("lr_decay", lr_decay)),
-                    "lr_multiplier": float(s.get("lr_multiplier", lr_multiplier)),
+                    "momentum": float(s.get("momentum", data["momentum"])),
+                    "lr_decay": float(s.get("lr_decay", data["lr_decay"])),
+                    "lr_multiplier": float(
+                        s.get("lr_multiplier", data["lr_multiplier"])
+                    ),
                 }
             )
         else:
             stages.append(
                 {"kind": "pool", "kernel": list(s["k"]), "stride": list(s["s"])}
             )
-    dense = []
-    for item in dense_layers:
-        lr = float(item[2])
-        layer_momentum = float(item[3]) if len(item) > 3 else float(momentum)
-        layer_lr_base = float(item[4]) if len(item) > 4 else lr
-        dense.append(
-            {
-                "neurons": int(item[0]),
-                "activation": str(item[1]).upper(),
-                "learning_rate": lr,
-                "momentum": layer_momentum,
-                "lr_base": layer_lr_base,
-            }
-        )
+    if not all(
+        k in data
+        for k in ("layers", "activations", "learning_rates", "momentums", "lr_bases")
+    ):
+        data = {**data, **parse_dense_spec(data)}
+    task = data.get("task", "classification")
+    loss = data.get("loss")
+    if loss is None:
+        loss = recommend_loss(data["activations"])
     return {
         "type": LAYOUT_FILE_TYPE,
         "version": LAYOUT_FILE_VERSION,
         "input_shape": [int(v) for v in input_shape],
         "cnn_stages": stages,
-        "dense_layers": dense,
-        "momentum": float(momentum),
-        "lr_decay": float(lr_decay),
-        "lr_multiplier": float(lr_multiplier),
+        "layers": [int(v) for v in data["layers"]],
+        "activations": [str(a) for a in data["activations"]],
+        "learning_rates": [float(v) for v in data["learning_rates"]],
+        "momentums": [float(v) for v in data["momentums"]],
+        "lr_bases": [float(v) for v in data["lr_bases"]],
+        "task": task,
+        "loss": loss or "auto",
+        "lr_decay": float(data["lr_decay"]),
+        "lr_multiplier": float(data["lr_multiplier"]),
     }
 
 
@@ -1444,8 +1554,8 @@ def prompt_easy():
             print(f"  conv:   {s['out_c']} filters, {s['k'][0]}x{s['k'][1]}, {s['af']}")
         else:
             print(f"  pool:   {s['k'][0]}x{s['k'][1]}")
-    for n, d, *_ in dense_layers:
-        print(f"  dense:  {n} ({d})")
+    for n, af in zip(dense_layers["layers"][1:], dense_layers["activations"]):
+        print(f"  dense:  {n} ({af})")
     print("  note: SOFTMAX output + CROSS_ENTROPY loss is recommended.")
     if _ask_choice("Use this proposal?", ["y", "n"], "y") != "y":
         print("\nSwitching to manual setup.\n")
@@ -1493,18 +1603,6 @@ def prompt_manual():
         pool_k = _ask_pair("  Pool kernel (HxW)", default=(2, 2), min_value=1)
         pool_s = _ask_pair("  Pool stride (HxW)", default=(2, 2), min_value=1)
         cnn_stages.append({"kind": "pool", "k": pool_k, "s": pool_s})
-    print("\nDense head (classification)")
-    hidden_neurons = _ask_int("Hidden dense neurons", min_value=1, default=16)
-    hidden_af = _ask_activation(
-        "Hidden dense activation", "GELU", DENSE_ACTIVATIONS - {"SOFTMAX"}
-    )
-    hidden_lr = _ask_float("Hidden dense learning rate", 0.005, min_value=0.0)
-    output_af = _ask_activation("Output activation", "SOFTMAX", DENSE_ACTIVATIONS)
-    output_lr = _ask_float("Output learning rate", 0.01, min_value=0.0)
-    dense_layers = [
-        (hidden_neurons, hidden_af, hidden_lr),
-        (n_classes, output_af, output_lr),
-    ]
     print("\nTraining defaults")
     momentum = _ask_float(
         "Momentum (0 = off, common 0.8-0.9)",
@@ -1514,8 +1612,24 @@ def prompt_manual():
     )
     lr_decay = _ask_float("LR decay (1 = constant)", 1.0, min_exclusive=0.0)
     lr_multiplier = _ask_float("LR multiplier (1 = unchanged)", 1.0, min_exclusive=0.0)
+    print("\nDense head (classification)")
+    hidden_neurons = _ask_int("Hidden dense neurons", min_value=1, default=16)
+    hidden_af = _ask_activation(
+        "Hidden dense activation", "GELU", DENSE_ACTIVATIONS - {"SOFTMAX"}
+    )
+    hidden_lr = _ask_float("Hidden dense learning rate", 0.005, min_value=0.0)
+    output_af = _ask_activation("Output activation", "SOFTMAX", DENSE_ACTIVATIONS)
+    output_lr = _ask_float("Output learning rate", 0.01, min_value=0.0)
     c_in = 1 if color == "grayscale" else 3
     input_shape = (c_in, h, w)
+    feature_len = _stages_feature_len(input_shape, cnn_stages)
+    dense_layers = {
+        "layers": [feature_len, hidden_neurons, n_classes],
+        "activations": [hidden_af, output_af],
+        "learning_rates": [hidden_lr, output_lr],
+        "momentums": [momentum, momentum],
+        "lr_bases": [hidden_lr, output_lr],
+    }
     return input_shape, cnn_stages, dense_layers, momentum, lr_decay, lr_multiplier
 
 
@@ -1617,10 +1731,10 @@ def check_ui_limits(data):
             f"the interactive UI supports at most {MAX_STAGES} CNN stages, "
             f"this file has {len(data['cnn_stages'])}."
         )
-    if not 2 <= len(data["dense_layers"]) <= MAX_DENSE:
+    if not 2 <= len(data["layers"]) <= MAX_DENSE + 1:
         raise ValueError(
-            f"the interactive UI needs 2 to {MAX_DENSE} dense layers (at least one "
-            f"hidden layer and the output), this file has {len(data['dense_layers'])}."
+            f"the interactive UI needs 2 to {MAX_DENSE + 1} layers (input and "
+            f"dense layers), this file has {len(data['layers'])}."
         )
     for i, stage in enumerate(data["cnn_stages"], 1):
         if stage["kind"] != "conv":
@@ -1874,7 +1988,6 @@ def make_dropdown(**kwargs):
 # Flet UI
 # ------------------------------------------------------------------------------
 if FLET_AVAILABLE:
-
     BUTTON_CURSOR = ft.ButtonStyle(mouse_cursor=ft.MouseCursor.CLICK)
 
     class CnnLayoutFletApp:
@@ -1891,7 +2004,7 @@ if FLET_AVAILABLE:
             self.image_w = "8"
             self.classes_text = "3"
             self.stages = self._stage_rows_from_specs(preset["cnn_stages"])
-            self.dense_rows = self._dense_rows_from_specs(preset["dense_layers"])
+            self.dense_rows = self._dense_rows_from_specs(preset)
             self.expanded_stage_indices = set()
             self.expanded_dense_indices = set()
             self.active_section = "stages"  # accordion: "stages" or "dense"
@@ -1982,17 +2095,17 @@ if FLET_AVAILABLE:
             return rows
 
         @staticmethod
-        def _dense_rows_from_specs(dense):
-            """Convert dense-layer specifications into UI row state."""
+        def _dense_rows_from_specs(spec):
+            """Convert dense head spec entries into UI row state."""
             return [
                 {
-                    "neurons": str(item[0]),
-                    "act": str(item[1]).upper(),
-                    "lr": str(item[2]),
-                    "momentum": str(item[3]) if len(item) > 3 else "",
-                    "lr_base": str(item[4]) if len(item) > 4 else "",
+                    "neurons": str(spec["layers"][i + 1]),
+                    "act": str(spec["activations"][i]).upper(),
+                    "lr": str(spec["learning_rates"][i]),
+                    "momentum": str(spec["momentums"][i]),
+                    "lr_base": str(spec["lr_bases"][i]),
                 }
-                for item in dense
+                for i in range(len(spec["layers"]) - 1)
             ]
 
         def _adopt(self, data):
@@ -2002,11 +2115,11 @@ if FLET_AVAILABLE:
             self.image_h = str(height)
             self.image_w = str(width)
             self.stages = self._stage_rows_from_specs(data["cnn_stages"])
-            self.dense_rows = self._dense_rows_from_specs(data["dense_layers"])
+            self.dense_rows = self._dense_rows_from_specs(data)
             self.momentum_text = str(data["momentum"])
             self.lr_decay_text = str(data["lr_decay"])
             self.lr_mult_text = str(data["lr_multiplier"])
-            n_out = data["dense_layers"][-1][0]
+            n_out = data["layers"][-1]
             if 2 <= n_out <= MAX_CLASSES:
                 self.classes_text = str(n_out)
 
@@ -2035,9 +2148,9 @@ if FLET_AVAILABLE:
             return {
                 "neurons": "16",
                 "act": "GELU",
-                "lr": "0.005",
-                "momentum": "",
-                "lr_base": "",
+                "lr": "0.01",
+                "momentum": "0.0",
+                "lr_base": "0.01",
             }
 
         # ---- build -----------------------------------------------------------
@@ -2142,8 +2255,16 @@ if FLET_AVAILABLE:
                     hint,
                     self.stage_rows_column,
                     [
-                        ft.Button("+ Conv", on_click=lambda e: self._add_stage("conv"), style=BUTTON_CURSOR),
-                        ft.Button("+ Pool", on_click=lambda e: self._add_stage("pool"), style=BUTTON_CURSOR),
+                        ft.Button(
+                            "+ Conv",
+                            on_click=lambda e: self._add_stage("conv"),
+                            style=BUTTON_CURSOR,
+                        ),
+                        ft.Button(
+                            "+ Pool",
+                            on_click=lambda e: self._add_stage("pool"),
+                            style=BUTTON_CURSOR,
+                        ),
                     ],
                 ),
                 "dense": self._make_section(
@@ -2151,7 +2272,11 @@ if FLET_AVAILABLE:
                     "Dense head",
                     hint,
                     self.dense_rows_column,
-                    [ft.Button("+ Dense", on_click=self._add_dense, style=BUTTON_CURSOR)],
+                    [
+                        ft.Button(
+                            "+ Dense", on_click=self._add_dense, style=BUTTON_CURSOR
+                        )
+                    ],
                 ),
             }
             left_content = ft.Column(
@@ -2287,16 +2412,28 @@ if FLET_AVAILABLE:
                 [
                     self.output_dir_field,
                     ft.Button(
-                        "Browse", icon=ft.Icons.FOLDER_OPEN, on_click=self._on_browse, style=BUTTON_CURSOR
+                        "Browse",
+                        icon=ft.Icons.FOLDER_OPEN,
+                        on_click=self._on_browse,
+                        style=BUTTON_CURSOR,
                     ),
                     ft.Button(
-                        "Open", icon=ft.Icons.FOLDER, on_click=self._on_open_layout, style=BUTTON_CURSOR
+                        "Open",
+                        icon=ft.Icons.FOLDER,
+                        on_click=self._on_open_layout,
+                        style=BUTTON_CURSOR,
                     ),
                     ft.Button(
-                        "Save", icon=ft.Icons.SAVE, on_click=self._on_save_layout, style=BUTTON_CURSOR
+                        "Save",
+                        icon=ft.Icons.SAVE,
+                        on_click=self._on_save_layout,
+                        style=BUTTON_CURSOR,
                     ),
                     ft.FilledButton(
-                        "Generate", icon=ft.Icons.BUILD, on_click=self._on_generate, style=BUTTON_CURSOR
+                        "Generate",
+                        icon=ft.Icons.BUILD,
+                        on_click=self._on_generate,
+                        style=BUTTON_CURSOR,
                     ),
                 ],
                 spacing=8,
@@ -3007,7 +3144,11 @@ if FLET_AVAILABLE:
                     errors.append(
                         "Unknown CNN stage kind; remove the row and add a new one."
                     )
-            dense_layers = []
+            layers = []
+            activations = []
+            learning_rates = []
+            momentums = []
+            lr_bases = []
             last = len(self.dense_rows) - 1
             for i, row in enumerate(self.dense_rows):
                 label = (
@@ -3042,20 +3183,30 @@ if FLET_AVAILABLE:
                 if lr_base_text and (layer_lr_base is None or layer_lr_base < 0):
                     errors.append(f"{label}: LR base must be a number >= 0.")
                     layer_lr_base = lr
-                dense_layers.append((neurons, af, lr, layer_momentum, layer_lr_base))
+                layers.append(neurons)
+                activations.append(af)
+                learning_rates.append(lr)
+                momentums.append(layer_momentum)
+                lr_bases.append(layer_lr_base)
             if not stages_spec:
-                errors.append("Add at least one CNN stage (conv or pool).")
-            if len(dense_layers) < 2:
-                errors.append(
-                    "Dense head needs at least one hidden layer and one output layer."
-                )
+                errors.append("Add at least one CNN stage (conv / pool).")
+            if len(layers) < 1:
+                errors.append("Dense head needs at least the output layer.")
             if errors:
                 return None, errors
+            feature_len = _stages_feature_len(input_shape, stages_spec)
+            spec = {
+                "layers": [feature_len] + layers,
+                "activations": activations,
+                "learning_rates": learning_rates,
+                "momentums": momentums,
+                "lr_bases": lr_bases,
+            }
             try:
                 stages, dense, _final_shape = build_plan(
                     input_shape,
                     stages_spec,
-                    dense_layers,
+                    spec,
                     momentum,
                     lr_decay,
                     lr_multiplier,
@@ -3068,13 +3219,18 @@ if FLET_AVAILABLE:
             return {
                 "input_shape": tuple(input_shape),
                 "cnn_stages": stages_spec,
-                "dense_layers": dense_layers,
+                "layers": [feature_len] + layers,
+                "activations": activations,
+                "learning_rates": learning_rates,
+                "momentums": momentums,
+                "lr_bases": lr_bases,
+                "task": getattr(self, "task_name", "classification"),
+                "loss": recommend_loss(activations),
                 "stages": stages,
                 "dense": dense,
                 "momentum": momentum,
                 "lr_decay": lr_decay,
                 "lr_multiplier": lr_multiplier,
-                "loss": recommend_loss(dense),
                 "weight_count": weight_count,
                 "bytes": estimate_cnn_bytes(input_shape, stages, dense),
                 "warnings": plan_warnings(input_shape, stages, dense),
@@ -3238,7 +3394,9 @@ if FLET_AVAILABLE:
                 ),
                 actions=[
                     ft.TextButton("Cancel", on_click=on_cancel),
-                    ft.FilledButton("Overwrite", on_click=on_overwrite, style=BUTTON_CURSOR),
+                    ft.FilledButton(
+                        "Overwrite", on_click=on_overwrite, style=BUTTON_CURSOR
+                    ),
                 ],
             )
             self.page.show_dialog(dialog)
@@ -3337,14 +3495,7 @@ if FLET_AVAILABLE:
 
         def _write_layout(self, params, path):
             """Write layout parameters to a JSON file."""
-            data = layout_to_dict(
-                params["input_shape"],
-                params["cnn_stages"],
-                params["dense_layers"],
-                params["momentum"],
-                params["lr_decay"],
-                params["lr_multiplier"],
-            )
+            data = layout_to_dict(params)
             try:
                 os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
                 save_layout_file(path, data)
@@ -3395,20 +3546,12 @@ if FLET_AVAILABLE:
                 self._show_message("Could not write files", str(exc))
                 return
             absdir = os.path.abspath(outdir)
-            report = (
-                [f"Written to {absdir}", ""]
-                + messages
-                + ["", "Next steps (C):"]
-                + NEXT_STEPS_C
-            )
+            report = [f"Written to {absdir}", ""] + messages
             self._show_result_dialog(report)
             print("CNN Layout Generator (.h/.c)")
             print(f"Output directory: {absdir}")
             for m in messages:
                 print(m)
-            print("\nNext steps (C):")
-            for line in NEXT_STEPS_C:
-                print(line)
 
     # --------------------------------------------------------------------------
     # Entrypoint for the Flet UI
@@ -3496,22 +3639,15 @@ def _apply_cnn_overrides(
     dense_momentums,
     parser,
 ):
-    """Apply command-line training overrides to stages and dense layers."""
+    """Apply command-line training overrides to stages and the dense head spec."""
     if set_momentum is not None:
         momentum = set_momentum
         for stage in cnn_stages:
             if stage["kind"] == "conv":
                 stage["momentum"] = momentum
-        dense_layers = [
-            [
-                item[0],
-                item[1],
-                item[2],
-                momentum,
-                item[4] if len(item) > 4 else item[2],
-            ]
-            for item in dense_layers
-        ]
+        if isinstance(dense_layers, dict) and "momentums" in dense_layers:
+            n = len(dense_layers["momentums"])
+            dense_layers["momentums"] = [set_momentum] * n
     if set_lr_decay is not None:
         lr_decay = set_lr_decay
         for stage in cnn_stages:
@@ -3522,16 +3658,6 @@ def _apply_cnn_overrides(
         for stage in cnn_stages:
             if stage["kind"] == "conv":
                 stage["lr_multiplier"] = lr_multiplier
-        dense_layers = [
-            [
-                item[0],
-                item[1],
-                item[2],
-                item[3] if len(item) > 3 else momentum,
-                item[4] if len(item) > 4 else item[2],
-            ]
-            for item in dense_layers
-        ]
     for stage in cnn_stages:
         if stage["kind"] == "conv":
             stage.setdefault("momentum", momentum)
@@ -3548,23 +3674,25 @@ def _apply_cnn_overrides(
         for stage, value in zip(stages, values):
             stage[key] = value
 
-    def apply_dense(values, index, option):
-        """Override one tuple slot on every dense layer."""
+    def apply_dense(values, key, option):
+        """Override one list entry on the dense head spec."""
         if values is None:
             return
-        if len(values) != len(dense_layers):
-            parser.error(f"{option} needs {len(dense_layers)} values")
-        for layer, value in zip(dense_layers, values):
-            layer[index] = value
+        if not isinstance(dense_layers, dict) or key not in dense_layers:
+            parser.error(f"{option} needs values matching the dense head spec")
+        if len(values) != len(dense_layers[key]):
+            parser.error(f"{option} needs {len(dense_layers[key])} values")
+        for i, value in enumerate(values):
+            dense_layers[key][i] = value
 
     apply_conv(conv_learning_rates, "lr", "--conv-learning-rates")
     apply_conv(conv_lr_bases, "lr_base", "--conv-lr-bases")
     apply_conv(conv_momentums, "momentum", "--conv-momentums")
     apply_conv(conv_lr_decays, "lr_decay", "--conv-lr-decays")
     apply_conv(conv_lr_multipliers, "lr_multiplier", "--conv-lr-multipliers")
-    apply_dense(dense_learning_rates, 2, "--dense-learning-rates")
-    apply_dense(dense_lr_bases, 4, "--dense-lr-bases")
-    apply_dense(dense_momentums, 3, "--dense-momentums")
+    apply_dense(dense_learning_rates, "learning_rates", "--dense-learning-rates")
+    apply_dense(dense_lr_bases, "lr_bases", "--dense-lr-bases")
+    apply_dense(dense_momentums, "momentums", "--dense-momentums")
     return cnn_stages, dense_layers, momentum, lr_decay, lr_multiplier
 
 
@@ -3755,15 +3883,25 @@ def main():
             dense_momentums,
         )
     ):
+        spec = {
+            k: loaded[k]
+            for k in (
+                "layers",
+                "activations",
+                "learning_rates",
+                "momentums",
+                "lr_bases",
+            )
+        }
         (
             loaded["cnn_stages"],
-            loaded["dense_layers"],
+            spec,
             loaded["momentum"],
             loaded["lr_decay"],
             loaded["lr_multiplier"],
         ) = _apply_cnn_overrides(
             loaded["cnn_stages"],
-            loaded["dense_layers"],
+            spec,
             loaded["momentum"],
             loaded["lr_decay"],
             loaded["lr_multiplier"],
@@ -3780,6 +3918,11 @@ def main():
             dense_momentums,
             parser,
         )
+        loaded["layers"] = spec["layers"]
+        loaded["activations"] = spec["activations"]
+        loaded["learning_rates"] = spec["learning_rates"]
+        loaded["momentums"] = spec["momentums"]
+        loaded["lr_bases"] = spec["lr_bases"]
     if (modes == 0 or loaded) and flet_available(
         "the layout file" if loaded else "the shapes preset"
     ):
@@ -3812,7 +3955,16 @@ def main():
     elif loaded:
         input_shape = loaded["input_shape"]
         cnn_stages = loaded["cnn_stages"]
-        dense_layers = loaded["dense_layers"]
+        dense_layers = {
+            k: loaded[k]
+            for k in (
+                "layers",
+                "activations",
+                "learning_rates",
+                "momentums",
+                "lr_bases",
+            )
+        }
         momentum = loaded["momentum"]
         lr_decay = loaded["lr_decay"]
         lr_multiplier = loaded["lr_multiplier"]
@@ -3822,7 +3974,16 @@ def main():
         preset = PRESETS[preset_name]
         input_shape = preset["input_shape"]
         cnn_stages = [dict(s) for s in preset["cnn_stages"]]
-        dense_layers = list(preset["dense_layers"])
+        dense_layers = {
+            k: preset[k]
+            for k in (
+                "layers",
+                "activations",
+                "learning_rates",
+                "momentums",
+                "lr_bases",
+            )
+        }
         momentum = preset["momentum"]
         lr_decay = preset["lr_decay"]
         lr_multiplier = preset["lr_multiplier"]
@@ -3852,7 +4013,7 @@ def main():
         )
     except ValueError as exc:
         parser.error(str(exc))
-    loss_type = recommend_loss(dense)
+    loss_type = recommend_loss([d["af"] for d in dense])
     for warning in plan_warnings(input_shape, stages, dense):
         print(f"Warning: {warning}")
     if args.save:
@@ -3860,12 +4021,20 @@ def main():
             save_layout_file(
                 args.save,
                 layout_to_dict(
-                    input_shape,
-                    cnn_stages,
-                    dense_layers,
-                    momentum,
-                    lr_decay,
-                    lr_multiplier,
+                    {
+                        "input_shape": input_shape,
+                        "cnn_stages": cnn_stages,
+                        "layers": dense_layers["layers"],
+                        "activations": dense_layers["activations"],
+                        "learning_rates": dense_layers["learning_rates"],
+                        "momentums": dense_layers["momentums"],
+                        "lr_bases": dense_layers["lr_bases"],
+                        "task": "classification",
+                        "loss": None,
+                        "momentum": momentum,
+                        "lr_decay": lr_decay,
+                        "lr_multiplier": lr_multiplier,
+                    }
                 ),
             )
         except OSError as exc:
@@ -3879,9 +4048,6 @@ def main():
         args.output_dir, header, source, overwrite=args.overwrite
     ):
         print(message)
-    print("\nNext steps (C):")
-    for line in NEXT_STEPS_C:
-        print(line)
 
 
 if __name__ == "__main__":
