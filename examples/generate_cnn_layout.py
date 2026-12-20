@@ -1924,6 +1924,7 @@ if FLET_AVAILABLE:
             self.dense_rows = self._dense_rows_from_specs(preset["dense_layers"])
             self.expanded_stage_indices = set()
             self.expanded_dense_indices = set()
+            self.active_section = "stages"  # accordion: "stages" or "dense"
             self.momentum_text = str(preset["momentum"])
             self.lr_decay_text = str(preset["lr_decay"])
             self.lr_mult_text = str(preset["lr_multiplier"])
@@ -1943,6 +1944,7 @@ if FLET_AVAILABLE:
             # control refs
             self.stage_rows_column = None
             self.dense_rows_column = None
+            self.sections = {}
             self.status_text = None
             self.network_view = None
             self.h_view = None
@@ -2163,38 +2165,32 @@ if FLET_AVAILABLE:
             )
             self.status_text = ft.Text("", size=13, font_family=MONO)
 
+            hint = "Click a layer to expand or collapse its properties."
+            self.sections = {
+                "stages": self._make_section(
+                    "stages",
+                    "CNN stages",
+                    hint,
+                    self.stage_rows_column,
+                    [
+                        ft.Button("+ Conv", on_click=lambda e: self._add_stage("conv")),
+                        ft.Button("+ Pool", on_click=lambda e: self._add_stage("pool")),
+                    ],
+                ),
+                "dense": self._make_section(
+                    "dense",
+                    "Dense head",
+                    hint,
+                    self.dense_rows_column,
+                    [ft.Button("+ Dense", on_click=self._add_dense)],
+                ),
+            }
+
             left_panel = ft.Container(
                 content=ft.Column(
                     [
-                        ft.Text("CNN stages", size=14, weight=ft.FontWeight.BOLD),
-                        ft.Text(
-                            "Click a layer to expand or collapse its properties.",
-                            size=11,
-                            color=ft.Colors.GREY_500,
-                        ),
-                        ft.Container(self.stage_rows_column, expand=True),
-                        ft.Row(
-                            [
-                                ft.Button(
-                                    "+ Conv", on_click=lambda e: self._add_stage("conv")
-                                ),
-                                ft.Button(
-                                    "+ Pool", on_click=lambda e: self._add_stage("pool")
-                                ),
-                            ],
-                            spacing=8,
-                        ),
-                        ft.Divider(),
-                        ft.Text("Dense head", size=14, weight=ft.FontWeight.BOLD),
-                        ft.Text(
-                            "Click a layer to expand or collapse its properties.",
-                            size=11,
-                            color=ft.Colors.GREY_500,
-                        ),
-                        ft.Container(self.dense_rows_column, expand=True),
-                        ft.Row(
-                            [ft.Button("+ Dense", on_click=self._add_dense)], spacing=8
-                        ),
+                        self.sections["stages"]["view"],
+                        self.sections["dense"]["view"],
                         ft.Container(
                             self.status_text,
                             padding=6,
@@ -2211,6 +2207,7 @@ if FLET_AVAILABLE:
                 padding=10,
                 width=820,
             )
+            self._apply_section_state()
 
             self.network_view = ft.Container(expand=True)
             self.h_view = ft.Text(
@@ -2326,6 +2323,62 @@ if FLET_AVAILABLE:
             self._rebuild_dense_nodes()
             self._schedule_preview()
 
+        # ---- accordion sections ----
+
+        def _make_section(self, key, title, hint, rows_column, buttons):
+            """One accordion section: a clickable header plus a collapsible body."""
+            arrow = ft.Text("▾", size=12, width=16, color=ft.Colors.GREY_400)
+            count = ft.Text("", size=11, color=ft.Colors.GREY_500)
+            header = ft.Container(
+                content=ft.Row(
+                    [
+                        arrow,
+                        ft.Text(title, size=14, weight=ft.FontWeight.BOLD),
+                        count,
+                    ],
+                    spacing=8,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
+                padding=ft.Padding.symmetric(horizontal=8, vertical=6),
+                border_radius=4,
+                bgcolor=ft.Colors.SURFACE_CONTAINER_HIGHEST,
+                on_click=lambda e: self._activate_section(key),
+            )
+            body = ft.Column(
+                [
+                    ft.Text(hint, size=11, color=ft.Colors.GREY_500),
+                    ft.Container(rows_column, expand=True),
+                    ft.Row(buttons, spacing=8),
+                ],
+                spacing=6,
+                expand=True,
+            )
+            view = ft.Column([header, body], spacing=6)
+            return {"view": view, "body": body, "arrow": arrow, "count": count}
+
+        def _apply_section_state(self):
+            """Active section takes all free height; the other shrinks to its header."""
+            for key, sec in self.sections.items():
+                active = key == self.active_section
+                sec["view"].expand = active
+                sec["body"].visible = active
+                sec["arrow"].value = "▾" if active else "▸"
+            self._update_section_counts()
+            self._safe_update()
+
+        def _activate_section(self, key):
+            if key != self.active_section:
+                self.active_section = key
+                self._apply_section_state()
+
+        def _update_section_counts(self):
+            if not self.sections:
+                return
+            n_conv = sum(1 for r in self.stages if r.get("kind") == "conv")
+            n_pool = len(self.stages) - n_conv
+            self.sections["stages"]["count"].value = f"{n_conv} conv, {n_pool} pool"
+            self.sections["dense"]["count"].value = f"{len(self.dense_rows)} layers"
+
         # ---- tree building ----
 
         def _rebuild_stage_nodes(self, reset=False):
@@ -2334,6 +2387,7 @@ if FLET_AVAILABLE:
             self.stage_rows_column.controls = [
                 self._make_stage_node(i) for i in range(len(self.stages))
             ]
+            self._update_section_counts()
             self._safe_update()
 
         def _rebuild_dense_nodes(self, reset=False):
@@ -2342,6 +2396,7 @@ if FLET_AVAILABLE:
             self.dense_rows_column.controls = [
                 self._make_dense_node(i) for i in range(len(self.dense_rows))
             ]
+            self._update_section_counts()
             self._safe_update()
 
         def _toggle_stage(self, i):
