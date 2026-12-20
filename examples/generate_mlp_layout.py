@@ -268,7 +268,9 @@ def recommend_loss(activations, task, explicit_loss=None):
     return "LOSS_MSE"
 
 
-def validate_setup(layers, activations, learning_rates, momentums, loss_type):
+def validate_setup(
+    layers, activations, learning_rates, momentums, loss_type, lr_bases=None
+):
     """Validate layout parameters and return non-fatal warnings."""
     warnings = []
     if any(n < 1 for n in layers):
@@ -281,12 +283,18 @@ def validate_setup(layers, activations, learning_rates, momentums, loss_type):
         raise ValueError("Learning rates count must match hidden+output layers.")
     if len(momentums) != len(layers) - 1:
         raise ValueError("Momentums count must match hidden+output layers.")
+    if lr_bases is not None and len(lr_bases) != len(layers) - 1:
+        raise ValueError("LR bases count must match hidden+output layers.")
     for act in activations:
         if act not in ACTIVATION_FUNCTIONS:
             raise ValueError(f"Unknown activation: {act}")
     for lr in learning_rates:
         if not math.isfinite(lr) or lr < 0:
             raise ValueError("Learning rates must be finite and >= 0.")
+    if lr_bases is not None:
+        for lr in lr_bases:
+            if not math.isfinite(lr) or lr < 0:
+                raise ValueError("LR bases must be finite and >= 0.")
     for m in momentums:
         if not math.isfinite(m) or m < 0 or m >= 1:
             raise ValueError("Momentum must be finite and in [0, 1).")
@@ -312,9 +320,11 @@ def validate_setup(layers, activations, learning_rates, momentums, loss_type):
 # ------------------------------------------------------------------------------
 
 
-def generate_data_arrays(layers, activations, learning_rates, momentums):
+def generate_data_arrays(layers, activations, learning_rates, momentums, lr_bases=None):
     """Generate C data-array declarations for the MLP layout."""
     n_layers = len(layers)
+    if lr_bases is None:
+        lr_bases = learning_rates
     lines = []
     for i in range(n_layers):
         lname = f"L{i:02d}"
@@ -325,6 +335,7 @@ def generate_data_arrays(layers, activations, learning_rates, momentums):
         else:
             act = activations[i - 1]
             lr = learning_rates[i - 1]
+            lr_base = lr_bases[i - 1]
             mom = momentums[i - 1]
             if act == "PRELU":
                 af_args_len = layers[i]
@@ -344,6 +355,7 @@ def generate_data_arrays(layers, activations, learning_rates, momentums):
                     ("float", f"{lname}_dY_dZ[{layers[i]}]", "= {0.0f};"),
                     ("float", f"{lname}_dE_dY[{layers[i]}]", "= {0.0f};"),
                     ("float", f"{lname}_LR", f"= {lr}f;"),
+                    ("float", f"{lname}_LR_BASE", f"= {lr_base}f;"),
                     ("float", f"{lname}_MOMENTUM", f"= {mom}f;"),
                     ("g_act_func_type_t", f"{lname}_AF_TYPE", f"= {act};"),
                     ("float", f"{lname}_AF_ARGS[{af_args_len}]", f"= {af_args_init};"),
@@ -403,7 +415,7 @@ def generate_linking_body(layers):
             ("velocity.row", f"SIZEOF({lname}_V)"),
             ("velocity.col", f"SIZEOF({lname}_V[0])"),
             ("lr", f"{lname}_LR"),
-            ("lr_base", f"{lname}_LR"),
+            ("lr_base", f"{lname}_LR_BASE"),
             ("momentum", f"{lname}_MOMENTUM"),
             ("af_type", f"{lname}_AF_TYPE"),
             ("af_args.ptr", f"{lname}_AF_ARGS"),
@@ -438,11 +450,14 @@ def render_files(
     lr_decay=1.0,
     lr_multiplier=1.0,
     date=None,
+    lr_bases=None,
 ):
     """Render the generated mlp_layout.h and mlp_layout.c contents."""
     n_pages = len(layers) - 1
     if date is None:
         date = datetime.datetime.now().strftime("%B, %Y")
+    if lr_bases is None:
+        lr_bases = learning_rates
     header = HEADER_H.format(
         date=date,
         n_pages=n_pages,
@@ -455,7 +470,11 @@ def render_files(
     source = HEADER_C.format(
         date=date,
         data_arrays=generate_data_arrays(
-            layers, activations, learning_rates, momentums
+            layers,
+            activations,
+            learning_rates,
+            momentums,
+            lr_bases,
         ),
         n_pages=n_pages,
         body=generate_linking_body(layers),
@@ -506,6 +525,7 @@ def clang_format_text(text, filename):
 def write_outputs(output_dir, header, source, overwrite=False):
     """Write generated header/source files and return status messages."""
     messages = []
+    os.makedirs(output_dir, exist_ok=True)
     for filename, text, kind in (
         (MLP_HEADER_NAME, header, "Header"),
         (MLP_SOURCE_NAME, source, "Source"),
@@ -688,6 +708,19 @@ def layout_from_dict(data):
         lambda v: 0 <= v < 1,
         "a number from 0 up to (not including) 1",
     )
+    raw_lr_bases = data.get("lr_bases")
+    lr_bases = (
+        list(learning_rates)
+        if raw_lr_bases is None
+        else _json_numbers(
+            data,
+            "lr_bases",
+            n_pages,
+            0.0,
+            lambda v: v >= 0,
+            "a number >= 0",
+        )
+    )
 
     loss = data.get("loss")
     if isinstance(loss, str) and loss.strip().lower() == "auto":
@@ -711,6 +744,7 @@ def layout_from_dict(data):
         "activations": activations,
         "learning_rates": learning_rates,
         "momentums": momentums,
+        "lr_bases": lr_bases,
     }
 
 
@@ -723,8 +757,11 @@ def layout_to_dict(
     loss=None,
     lr_decay=1.0,
     lr_multiplier=1.0,
+    lr_bases=None,
 ):
     """Build a layout dictionary from layout parameters."""
+    if lr_bases is None:
+        lr_bases = learning_rates
     return {
         "type": LAYOUT_FILE_TYPE,
         "version": LAYOUT_FILE_VERSION,
@@ -736,6 +773,7 @@ def layout_to_dict(
         "activations": [str(a) for a in activations],
         "learning_rates": [float(v) for v in learning_rates],
         "momentums": [float(v) for v in momentums],
+        "lr_bases": [float(v) for v in lr_bases],
     }
 
 
@@ -1193,6 +1231,37 @@ def highlight_c_code(code):
     return spans
 
 
+# Height of the drawn outline of every TextField and Dropdown in the UI.
+FIELD_H = 40
+# A Dropdown's `height` also covers the 8 px the floating label takes, so its
+# outline is `height - 8`. Both controls use this box height so their outlines
+# line up when they sit side by side.
+FIELD_BOX_H = FIELD_H + 8
+
+
+def make_text_field(**kwargs):
+    """TextField whose outline is FIELD_H high, like make_dropdown().
+
+    A dense TextField is only as tall as its content, and `height` /
+    `size_constraints` do not change the drawn outline. Give it an invisible
+    suffix with a minimum height of FIELD_H instead: the input decorator can
+    never be shorter than its suffix. The suffix has no minimum width, so it
+    takes no room from the text.
+    """
+    return ft.TextField(
+        dense=True,
+        height=FIELD_BOX_H,
+        suffix_icon=ft.Container(width=0, height=0),
+        suffix_icon_size_constraints=ft.BoxConstraints(min_width=0, min_height=FIELD_H),
+        **kwargs,
+    )
+
+
+def make_dropdown(**kwargs):
+    """Dropdown whose outline is FIELD_H high (box FIELD_BOX_H)."""
+    return ft.Dropdown(dense=True, height=FIELD_BOX_H, **kwargs)
+
+
 # ------------------------------------------------------------------------------
 # Flet UI
 # ------------------------------------------------------------------------------
@@ -1239,6 +1308,7 @@ if FLET_AVAILABLE:
             self.neuron_fields = {}
             self.act_dropdowns = {}
             self.lr_fields = {}
+            self.lr_base_fields = {}
             self.mom_fields = {}
             self.layer_rows_column = None
             self.status_text = None
@@ -1263,6 +1333,7 @@ if FLET_AVAILABLE:
                 "neurons": str(neurons),
                 "act": activation,
                 "lr": "0.01",
+                "lr_base": "0.01",
                 "mom": "0.0",
             }
 
@@ -1273,6 +1344,9 @@ if FLET_AVAILABLE:
             self.lr_decay_text = str(data["lr_decay"])
             self.lr_mult_text = str(data["lr_multiplier"])
             layers = data["layers"]
+            lr_bases = data.get("lr_bases")
+            if lr_bases is None:
+                lr_bases = data["learning_rates"]
             rows = [self._new_row(layers[0], None)]
             for i in range(1, len(layers)):
                 rows.append(
@@ -1280,6 +1354,7 @@ if FLET_AVAILABLE:
                         "neurons": str(layers[i]),
                         "act": data["activations"][i - 1],
                         "lr": str(data["learning_rates"][i - 1]),
+                        "lr_base": str(lr_bases[i - 1]),
                         "mom": str(data["momentums"][i - 1]),
                     }
                 )
@@ -1294,12 +1369,12 @@ if FLET_AVAILABLE:
             self.page.padding = 10
 
             try:
-                self.page.window.width = 1280
-                self.page.window.height = 860
+                self.page.window.width = 1400
+                self.page.window.height = 900
                 self.page.window.update()
             except AttributeError:
-                self.page.window_width = 1280
-                self.page.window_height = 860
+                self.page.window_width = 1400
+                self.page.window_height = 900
 
             self.file_picker = ft.FilePicker()
             self.page.services.append(self.file_picker)
@@ -1318,7 +1393,7 @@ if FLET_AVAILABLE:
             )
 
             # -- top fields --
-            self.task_dropdown = ft.Dropdown(
+            self.task_dropdown = make_dropdown(
                 label="Task",
                 value=self.task_name,
                 options=[
@@ -1328,13 +1403,13 @@ if FLET_AVAILABLE:
                 on_select=self._on_task_change,
                 width=180,
             )
-            self.hidden_count_field = ft.TextField(
+            self.hidden_count_field = make_text_field(
                 label="Hidden layers",
                 value=str(len(self.layer_rows) - 2),
                 on_change=self._on_hidden_count_change,
                 width=130,
             )
-            self.loss_dropdown = ft.Dropdown(
+            self.loss_dropdown = make_dropdown(
                 label="Loss",
                 value=self.loss_choice,
                 options=[
@@ -1345,13 +1420,13 @@ if FLET_AVAILABLE:
                 on_select=self._on_loss_change,
                 width=220,
             )
-            self.lr_decay_field = ft.TextField(
+            self.lr_decay_field = make_text_field(
                 label="LR decay",
                 value=self.lr_decay_text,
                 on_change=self._on_lr_decay_change,
                 width=130,
             )
-            self.lr_mult_field = ft.TextField(
+            self.lr_mult_field = make_text_field(
                 label="LR multiplier",
                 value=self.lr_mult_text,
                 on_change=self._on_lr_mult_change,
@@ -1375,10 +1450,11 @@ if FLET_AVAILABLE:
             column_header = ft.Row(
                 [
                     ft.Text("Layer", width=80, color=ft.Colors.GREY_500, size=12),
-                    ft.Text("Neurons", width=80, color=ft.Colors.GREY_500, size=12),
-                    ft.Text("Activation", width=170, color=ft.Colors.GREY_500, size=12),
-                    ft.Text("Learn rate", width=100, color=ft.Colors.GREY_500, size=12),
-                    ft.Text("Momentum", width=100, color=ft.Colors.GREY_500, size=12),
+                    ft.Text("Neurons", width=90, color=ft.Colors.GREY_500, size=12),
+                    ft.Text("Activation", width=180, color=ft.Colors.GREY_500, size=12),
+                    ft.Text("Learn rate", width=110, color=ft.Colors.GREY_500, size=12),
+                    ft.Text("LR base", width=110, color=ft.Colors.GREY_500, size=12),
+                    ft.Text("Momentum", width=110, color=ft.Colors.GREY_500, size=12),
                 ],
                 spacing=8,
             )
@@ -1403,7 +1479,7 @@ if FLET_AVAILABLE:
                 border=ft.Border.all(1, ft.Colors.GREY_700),
                 border_radius=8,
                 padding=10,
-                width=600,
+                width=760,
             )
 
             # -- right panel (tabs) --
@@ -1530,7 +1606,7 @@ if FLET_AVAILABLE:
             main_row = ft.Row([left_panel, right_panel], spacing=10, expand=True)
 
             # -- bottom bar --
-            self.output_dir_field = ft.TextField(
+            self.output_dir_field = make_text_field(
                 label="Output directory",
                 value=self.outdir_text,
                 expand=True,
@@ -1556,6 +1632,7 @@ if FLET_AVAILABLE:
                     ),
                 ],
                 spacing=8,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
             )
 
             self.page.add(
@@ -1578,9 +1655,9 @@ if FLET_AVAILABLE:
             last = len(self.layer_rows) - 1
             name = "Input" if i == 0 else ("Output" if i == last else f"Hidden {i}")
 
-            neu_field = ft.TextField(
+            neu_field = make_text_field(
                 value=row["neurons"],
-                width=80,
+                width=90,
                 on_change=lambda e, idx=i: self._on_neuron_change(idx, e),
                 content_padding=8,
                 text_size=12,
@@ -1596,15 +1673,16 @@ if FLET_AVAILABLE:
                 controls.append(
                     ft.Container(
                         ft.Text("none", italic=True, color=ft.Colors.GREY_500, size=12),
-                        width=170,
+                        width=180,
                     )
                 )
-                controls.append(ft.Container(width=100))
-                controls.append(ft.Container(width=100))
+                controls.append(ft.Container(width=110))
+                controls.append(ft.Container(width=110))
+                controls.append(ft.Container(width=110))
             else:
-                dd = ft.Dropdown(
+                dd = make_dropdown(
                     value=row["act"],
-                    width=170,
+                    width=180,
                     options=[ft.dropdown.Option(a) for a in ACTIVATION_FUNCTIONS],
                     on_select=lambda e, idx=i: self._on_activation_change(idx, e),
                     text_size=12,
@@ -1612,18 +1690,27 @@ if FLET_AVAILABLE:
                 )
                 self.act_dropdowns[i] = dd
 
-                lr_field = ft.TextField(
+                lr_field = make_text_field(
                     value=row["lr"],
-                    width=100,
+                    width=110,
                     on_change=lambda e, idx=i: self._on_lr_change(idx, e),
                     content_padding=8,
                     text_size=12,
                 )
                 self.lr_fields[i] = lr_field
 
-                mom_field = ft.TextField(
+                lr_base_field = make_text_field(
+                    value=row["lr_base"],
+                    width=110,
+                    on_change=lambda e, idx=i: self._on_lr_base_change(idx, e),
+                    content_padding=8,
+                    text_size=12,
+                )
+                self.lr_base_fields[i] = lr_base_field
+
+                mom_field = make_text_field(
                     value=row["mom"],
-                    width=100,
+                    width=110,
                     on_change=lambda e, idx=i: self._on_mom_change(idx, e),
                     content_padding=8,
                     text_size=12,
@@ -1632,6 +1719,7 @@ if FLET_AVAILABLE:
 
                 controls.append(dd)
                 controls.append(lr_field)
+                controls.append(lr_base_field)
                 controls.append(mom_field)
 
             return ft.Row(
@@ -1643,6 +1731,7 @@ if FLET_AVAILABLE:
             self.neuron_fields = {}
             self.act_dropdowns = {}
             self.lr_fields = {}
+            self.lr_base_fields = {}
             self.mom_fields = {}
             controls = [self._make_layer_row(i) for i in range(len(self.layer_rows))]
             if self.layer_rows_column is not None:
@@ -1660,6 +1749,9 @@ if FLET_AVAILABLE:
             for i, field in self.lr_fields.items():
                 if i < len(self.layer_rows):
                     self.layer_rows[i]["lr"] = field.value
+            for i, field in self.lr_base_fields.items():
+                if i < len(self.layer_rows):
+                    self.layer_rows[i]["lr_base"] = field.value
             for i, field in self.mom_fields.items():
                 if i < len(self.layer_rows):
                     self.layer_rows[i]["mom"] = field.value
@@ -1706,6 +1798,12 @@ if FLET_AVAILABLE:
             """Handle learning-rate input changes for a layer."""
             if i < len(self.layer_rows):
                 self.layer_rows[i]["lr"] = e.control.value
+            self._schedule_preview()
+
+        def _on_lr_base_change(self, i, e):
+            """Handle LR-base input changes for a layer."""
+            if i < len(self.layer_rows):
+                self.layer_rows[i]["lr_base"] = e.control.value
             self._schedule_preview()
 
         def _on_mom_change(self, i, e):
@@ -1831,6 +1929,7 @@ if FLET_AVAILABLE:
                 params["loss"],
                 params["lr_decay"],
                 params["lr_multiplier"],
+                lr_bases=params["lr_bases"],
             )
             h_text = clang_format_text(header, MLP_HEADER_NAME)
             c_text = clang_format_text(source, MLP_SOURCE_NAME)
@@ -1847,7 +1946,13 @@ if FLET_AVAILABLE:
             """Collect and validate UI values into layout parameters."""
             errors = []
             last = len(self.layer_rows) - 1
-            layers, activations, learning_rates, momentums = [], [], [], []
+            layers, activations, learning_rates, momentums, lr_bases = (
+                [],
+                [],
+                [],
+                [],
+                [],
+            )
             for i, row in enumerate(self.layer_rows):
                 name = "Input" if i == 0 else ("Output" if i == last else f"Hidden {i}")
                 n = _to_int(row["neurons"])
@@ -1865,6 +1970,11 @@ if FLET_AVAILABLE:
                     errors.append(f"{name}: learning rate must be a number >= 0.")
                     lr = 0.0
                 learning_rates.append(lr)
+                lr_base = _to_float(row["lr_base"])
+                if lr_base is None or lr_base < 0:
+                    errors.append(f"{name}: LR base must be a number >= 0.")
+                    lr_base = 0.0
+                lr_bases.append(lr_base)
                 mom = _to_float(row["mom"])
                 if mom is None or not 0 <= mom < 1:
                     errors.append(f"{name}: momentum must be at least 0 and below 1.")
@@ -1891,7 +2001,12 @@ if FLET_AVAILABLE:
             )
             try:
                 warnings = validate_setup(
-                    layers, activations, learning_rates, momentums, loss
+                    layers,
+                    activations,
+                    learning_rates,
+                    momentums,
+                    loss,
+                    lr_bases,
                 )
             except ValueError as exc:
                 return None, [str(exc)]
@@ -1900,6 +2015,7 @@ if FLET_AVAILABLE:
                 "activations": activations,
                 "learning_rates": learning_rates,
                 "momentums": momentums,
+                "lr_bases": lr_bases,
                 "loss": loss,
                 "lr_decay": lr_decay,
                 "lr_multiplier": lr_multiplier,
@@ -1953,6 +2069,7 @@ if FLET_AVAILABLE:
 
         def _confirm_overwrite(self, existing, callback):
             """Ask before overwriting existing files."""
+
             def on_overwrite(_e):
                 """Confirm overwrite and continue generation."""
                 self._close_dialog()
@@ -2078,6 +2195,7 @@ if FLET_AVAILABLE:
                 None if self.loss_choice == "auto" else self.loss_choice,
                 params["lr_decay"],
                 params["lr_multiplier"],
+                lr_bases=params["lr_bases"],
             )
             try:
                 os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
@@ -2125,6 +2243,7 @@ if FLET_AVAILABLE:
                     params["loss"],
                     params["lr_decay"],
                     params["lr_multiplier"],
+                    lr_bases=params["lr_bases"],
                 )
                 messages = write_outputs(outdir, header, source, overwrite=overwrite)
             except OSError as exc:
@@ -2145,6 +2264,7 @@ if FLET_AVAILABLE:
 
     def run_flet(args, loaded=None):
         """Launch the Flet UI application."""
+
         def main(page: ft.Page):
             """Create the app for the Flet page session."""
             app = MlpLayoutFletApp(page, args, loaded)
@@ -2194,6 +2314,10 @@ def main():
     parser.add_argument(
         "--learning-rates",
         help="Learning rates for hidden+output layers, comma-separated",
+    )
+    parser.add_argument(
+        "--lr-bases",
+        help="LR bases for hidden+output layers, comma-separated (defaults to learning rates)",
     )
     parser.add_argument(
         "--momentums",
@@ -2256,10 +2380,9 @@ def main():
 
     loaded = None
     if args.load:
-        if args.layers or args.activations or args.learning_rates or args.momentums:
+        if args.layers or args.activations or args.momentums:
             parser.error(
-                "--load cannot be combined with --layers, --activations, "
-                "--learning-rates or --momentums"
+                "--load cannot be combined with --layers, --activations or --momentums"
             )
         if args.manual or args.cli:
             parser.error("--load cannot be combined with --manual or --cli")
@@ -2267,6 +2390,26 @@ def main():
             loaded = load_layout_file(args.load)
         except ValueError as exc:
             parser.error(str(exc))
+        if args.learning_rates:
+            try:
+                learning_rates = [float(x) for x in args.learning_rates.split(",")]
+            except ValueError:
+                parser.error("--learning-rates must be comma-separated numbers")
+            n_pages = len(loaded["layers"]) - 1
+            if len(learning_rates) != n_pages:
+                parser.error(f"--learning-rates needs {n_pages} values")
+            loaded["learning_rates"] = learning_rates
+            if args.lr_bases is None:
+                loaded["lr_bases"] = learning_rates
+        if args.lr_bases:
+            try:
+                lr_bases = [float(x) for x in args.lr_bases.split(",")]
+            except ValueError:
+                parser.error("--lr-bases must be comma-separated numbers")
+            n_pages = len(loaded["layers"]) - 1
+            if len(lr_bases) != n_pages:
+                parser.error(f"--lr-bases needs {n_pages} values")
+            loaded["lr_bases"] = lr_bases
         if args.task is not None:
             loaded["task"] = args.task
         if args.loss is not None:
@@ -2366,10 +2509,23 @@ def main():
                 args.task
             )
 
+    if loaded is not None:
+        lr_bases = loaded["lr_bases"]
+    else:
+        lr_bases = list(learning_rates)
+    if args.lr_bases:
+        try:
+            lr_bases = [float(x) for x in args.lr_bases.split(",")]
+        except ValueError:
+            parser.error("--lr-bases must be comma-separated numbers")
+        n_pages = len(layers) - 1
+        if len(lr_bases) != n_pages:
+            parser.error(f"--lr-bases needs {n_pages} values")
+
     loss_type = recommend_loss(activations, task, args.loss)
     try:
         warnings = validate_setup(
-            layers, activations, learning_rates, momentums, loss_type
+            layers, activations, learning_rates, momentums, loss_type, lr_bases
         )
     except ValueError as exc:
         parser.error(str(exc))
@@ -2389,6 +2545,7 @@ def main():
                     args.loss,
                     args.lr_decay,
                     args.lr_multiplier,
+                    lr_bases=lr_bases,
                 ),
             )
         except OSError as exc:
@@ -2403,6 +2560,7 @@ def main():
         loss_type,
         args.lr_decay,
         args.lr_multiplier,
+        lr_bases=lr_bases,
     )
     for message in write_outputs(
         args.output_dir, header, source, overwrite=args.overwrite
