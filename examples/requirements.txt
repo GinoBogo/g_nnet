@@ -1,5 +1,4 @@
 # Needed only for the interactive terminal UI (run generate_mlp_layout.py or
 # generate_cnn_layout.py without a mode flag). The command-line options, --cli
-# text wizards, and --manual work without it. Rich, which the UI also uses, is
-# installed automatically with Textual.
-textual>=8.2,<9
+# text wizards, and --manual work without it.
+flet>=0.20

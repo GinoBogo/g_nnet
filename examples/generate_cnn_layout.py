@@ -3,18 +3,19 @@
 # /// script
 # requires-python = ">=3.9"
 # dependencies = [
-#     "textual>=8.2,<9",
+#     "flet>=0.20",
 # ]
 # ///
 
 # @file generate_cnn_layout.py
 #
-# @date April, 2025
+# @date December, 2026
 # @author Gino Francesco Bogo
 
 from __future__ import annotations
 
 import argparse
+import asyncio
 import datetime
 import json
 import math
@@ -22,41 +23,13 @@ import os
 import shutil
 import subprocess
 import sys
-from typing import ClassVar
 
-# The interactive terminal UI is optional: it needs Textual (and Rich, which
-# comes with it). Install with `pip install -r requirements.txt`. Without it the
-# script still works through the command-line options and the text wizard.
 try:
-    from rich.syntax import Syntax
-    from rich.text import Text
-    from textual.app import App, ComposeResult
-    from textual.binding import Binding
-    from textual.containers import (
-        Horizontal,
-        ScrollableContainer,
-        Vertical,
-        VerticalScroll,
-    )
-    from textual.css.query import NoMatches
-    from textual.screen import ModalScreen
-    from textual.validation import Function
-    from textual.widgets import (
-        Button,
-        DirectoryTree,
-        Footer,
-        Header,
-        Input,
-        Label,
-        Select,
-        Static,
-        TabbedContent,
-        TabPane,
-    )
+    import flet as ft
 
-    TEXTUAL_AVAILABLE = True
+    FLET_AVAILABLE = True
 except ImportError:
-    TEXTUAL_AVAILABLE = False
+    FLET_AVAILABLE = False
 
 # -----------------------------------------------------------------------------
 # Presets / defaults (shapes preset matches the original example layout)
@@ -632,48 +605,56 @@ def plan_warnings(input_shape, stages, dense):
     return warnings
 
 
-def render_cnn_network(input_shape, stages, dense):
-    """Draw the CNN as a compact flow with shapes and key settings."""
-    text = Text()
+def render_cnn_network_flet(input_shape, stages, dense):
+    """Build Flet controls for the CNN flow diagram."""
+    rows = []
     c_in, h_in, w_in = input_shape
-    text.append("INPUT", style="bold green")
-    text.append(f"  {c_in}x{h_in}x{w_in}\n", style="bold green")
+
+    def line(prefix, name, shape, detail, name_color, shape_color=ft.Colors.WHITE):
+        return ft.Row(
+            [
+                ft.Text(prefix, color=ft.Colors.GREY_500, font_family="DejaVu Sans Mono", size=13),
+                ft.Text(name, color=name_color, weight=ft.FontWeight.BOLD, font_family="DejaVu Sans Mono", size=13),
+                ft.Text(f"  {shape}", color=shape_color, weight=ft.FontWeight.BOLD, font_family="DejaVu Sans Mono", size=13),
+                ft.Text(f"   {detail}", color=ft.Colors.GREY_400, font_family="DejaVu Sans Mono", size=12),
+            ],
+            spacing=0,
+            wrap=True,
+        )
+
+    rows.append(
+        ft.Row(
+            [
+                ft.Text("INPUT", color=ft.Colors.GREEN_400, weight=ft.FontWeight.BOLD, font_family="DejaVu Sans Mono", size=13),
+                ft.Text(f"  {c_in}x{h_in}x{w_in}", color=ft.Colors.GREEN_400, weight=ft.FontWeight.BOLD, font_family="DejaVu Sans Mono", size=13),
+            ],
+            spacing=0,
+        )
+    )
 
     for stage in stages:
         out_c, out_h, out_w = stage["out_shape"]
-        text.append("  ───▶ ", style="dim")
+        shape = f"{out_c}x{out_h}x{out_w}"
         if stage["kind"] == "conv":
             pad = "same" if stage["ph"] == stage["kh"] // 2 else "valid"
-            text.append(stage["name"], style="bold cyan")
-            text.append(f"  {out_c}x{out_h}x{out_w}", style="bold")
-            text.append(
-                f"   conv {stage['kh']}x{stage['kw']}, stride "
+            detail = (
+                f"conv {stage['kh']}x{stage['kw']}, stride "
                 f"{stage['sh']}x{stage['sw']}, pad {pad}, "
-                f"{stage['af']}, lr {stage['lr']}\n",
-                style="dim",
+                f"{stage['af']}, lr {stage['lr']}"
             )
+            rows.append(line("  ───▶ ", stage["name"], shape, detail, ft.Colors.CYAN_400))
         else:
-            text.append(stage["name"], style="bold yellow")
-            text.append(f"  {out_c}x{out_h}x{out_w}", style="bold")
-            text.append(
-                f"   max pool {stage['kh']}x{stage['kw']}, stride "
-                f"{stage['sh']}x{stage['sw']}\n",
-                style="dim",
-            )
+            detail = f"max pool {stage['kh']}x{stage['kw']}, stride {stage['sh']}x{stage['sw']}"
+            rows.append(line("  ───▶ ", stage["name"], shape, detail, ft.Colors.YELLOW_400))
 
     last = len(dense) - 1
     for n, layer in enumerate(dense):
-        text.append("  ───▶ ", style="dim")
-        color = "magenta" if n == last else "green"
         label = "OUTPUT" if n == last else f"DENSE{n}"
-        text.append(label, style=f"bold {color}")
-        text.append(f"  {layer['neurons']}", style="bold")
-        text.append(
-            f"   dense {layer['in_len']} -> {layer['neurons']}, "
-            f"{layer['af']}, lr {layer['lr']}\n",
-            style="dim",
-        )
-    return text
+        color = ft.Colors.PURPLE_300 if n == last else ft.Colors.GREEN_400
+        detail = f"dense {layer['in_len']} -> {layer['neurons']}, {layer['af']}, lr {layer['lr']}"
+        rows.append(line("  ───▶ ", label, str(layer["neurons"]), detail, color))
+
+    return ft.Column(rows, spacing=4, tight=True)
 
 
 def prompt_easy():
@@ -1581,9 +1562,13 @@ def layout_to_dict(
     }
 
 
-# -----------------------------------------------------------------------------
-# TUI helpers
-# -----------------------------------------------------------------------------
+
+# ------------------------------------------------------------------------------
+# Shared UI helpers
+# ------------------------------------------------------------------------------
+
+MONO = "DejaVu Sans Mono"
+SRC_SIZE = 14
 
 GEOMETRY_KERNELS = ["1x1", "3x3", "5x5"]
 POOL_KERNELS = ["2x2", "3x3"]
@@ -1591,6 +1576,7 @@ STRIDES = ["1x1", "2x2"]
 
 
 def _to_int(text):
+    """Parse text as an integer, or return None."""
     try:
         return int(str(text).strip())
     except ValueError:
@@ -1598,35 +1584,42 @@ def _to_int(text):
 
 
 def _to_float(text):
+    """Parse text as a finite float, or return None."""
     return _coerce_float(text)
 
 
 def _valid_image_dim(text):
+    """Return True when text is a valid image dimension for the UI."""
     n = _to_int(text)
     return n is not None and 4 <= n <= MAX_IMAGE_DIM
 
 
 def _valid_classes(text):
+    """Return True when text is a valid class count for the UI."""
     n = _to_int(text)
     return n is not None and 2 <= n <= MAX_CLASSES
 
 
 def _valid_neurons(text):
+    """Return True when text is a valid neuron/filter count for the UI."""
     n = _to_int(text)
     return n is not None and 1 <= n <= MAX_NEURONS
 
 
 def _valid_rate(text):
+    """Return True when text is a valid non-negative learning rate."""
     v = _to_float(text)
     return v is not None and v >= 0
 
 
 def _valid_momentum(text):
+    """Return True when text is a valid momentum value."""
     v = _to_float(text)
     return v is not None and 0 <= v < 1
 
 
 def _valid_positive(text):
+    """Return True when text is a finite value greater than zero."""
     v = _to_float(text)
     return v is not None and v > 0
 
@@ -1661,420 +1654,139 @@ def check_ui_limits(data):
 
 
 def _with_current(options, current):
+    """Return options including current value when it is custom."""
     values = list(options)
     if current is not None and current not in values:
         values.append(current)
     return values
 
 
-# -----------------------------------------------------------------------------
-# Textual UI (optional)
-# -----------------------------------------------------------------------------
+def highlight_c_code(code):
+    """Return Flet TextSpans for simple C syntax highlighting."""
+    import re
 
-if TEXTUAL_AVAILABLE:
+    colors = {
+        "keyword": "#96CBFE",
+        "type": "#FFFFB6",
+        "number": "#FF73FD",
+        "string": "#A8FF60",
+        "comment": "#7C7C7C",
+        "preproc": "#C6C5FE",
+        "func": "#FFD2A7",
+        "text": "#F6F3E8",
+    }
+    keywords = {
+        "if", "else", "for", "while", "do", "return", "switch", "case",
+        "break", "continue", "default", "goto", "sizeof", "typedef", "struct",
+        "enum", "union", "const", "static", "extern", "void", "unsigned",
+        "signed",
+    }
+    types = {
+        "int", "float", "double", "char", "long", "short", "size_t", "bool",
+        "g_cnn_t", "g_conv_t", "g_pool_t", "g_cnn_stage_t", "g_pages_t",
+        "g_page_t", "g_layer_t", "g_neurons_t", "g_neuron_t", "g_act_func_type_t",
+        "f_vector_t", "f_tensor_t", "cnn_layout_t",
+    }
 
-    class BrowseDirScreen(ModalScreen):
-        """Pick an output directory."""
+    token_re = re.compile(
+        r"(?P<comment>//[^\n]*|/\*.*?\*/)"
+        r"|(?P<preproc>^\s*#\s*\w+)"
+        r'|(?P<string>"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\')'
+        r"|(?P<number>\b\d+(?:\.\d+)?(?:f|u)?\b)"
+        r"|(?P<ident>\b[A-Za-z_]\w*\b)"
+        r"|(?P<space>\s+)"
+        r"|(?P<other>.)",
+        re.MULTILINE | re.DOTALL,
+    )
 
-        BINDINGS: ClassVar[list[Binding]] = [Binding("escape", "cancel", "Cancel")]
-
-        DEFAULT_CSS = """
-        BrowseDirScreen { align: center middle; }
-        #browse-dialog {
-            width: 96; max-width: 95%; height: 80%;
-            padding: 1 2; border: round $primary; background: $surface;
-        }
-        #browse-title { text-style: bold; margin-bottom: 1; }
-        #browse-path { color: $text-muted; margin-bottom: 1; }
-        #dir-tree { height: 1fr; border: solid $primary-muted; }
-        #browse-buttons { height: auto; margin-top: 1; align-horizontal: right; }
-        #browse-buttons Button { margin-left: 2; }
-        """
-
-        def __init__(self, start_dir: str):
-            super().__init__()
-            start = os.path.abspath(os.path.expanduser(start_dir or "."))
-            self.selected_dir = start if os.path.isdir(start) else os.getcwd()
-
-        def compose(self) -> ComposeResult:
-            with Vertical(id="browse-dialog"):
-                yield Label("Choose output directory", id="browse-title")
-                yield Static(self.selected_dir, id="browse-path")
-                yield DirectoryTree("/", id="dir-tree")
-                with Horizontal(id="browse-buttons"):
-                    yield Button("Select", id="select", variant="primary")
-                    yield Button("Cancel", id="cancel")
-
-        def on_directory_tree_directory_selected(
-            self, event: DirectoryTree.DirectorySelected
-        ) -> None:
-            self.selected_dir = str(event.path)
-            self.query_one("#browse-path", Static).update(self.selected_dir)
-
-        def on_button_pressed(self, event: Button.Pressed) -> None:
-            event.stop()
-            if event.button.id == "select":
-                self.dismiss(self.selected_dir)
+    spans = []
+    for m in token_re.finditer(code):
+        kind = m.lastgroup
+        text = m.group()
+        color = colors["text"]
+        if kind == "comment":
+            color = colors["comment"]
+        elif kind == "preproc":
+            color = colors["preproc"]
+        elif kind == "string":
+            color = colors["string"]
+        elif kind == "number":
+            color = colors["number"]
+        elif kind == "ident":
+            if text in keywords:
+                color = colors["keyword"]
+            elif text in types:
+                color = colors["type"]
+            elif re.match(r"^[A-Z_][A-Z0-9_]{2,}$", text):
+                color = colors["preproc"]
             else:
-                self.dismiss(None)
-
-        def action_cancel(self) -> None:
-            self.dismiss(None)
-
-    class JsonFilterTree(DirectoryTree):
-        """Directory tree that lists folders and .json files only."""
-
-        def filter_paths(self, paths):
-            kept = []
-            for path in paths:
-                try:
-                    if path.is_dir() or path.suffix.lower() == ".json":
-                        kept.append(path)
-                except OSError:
-                    pass
-            return kept
-
-    class FilePickerScreen(ModalScreen):
-        """Pick a layout file to open, or the file name to save to."""
-
-        BINDINGS: ClassVar[list[Binding]] = [Binding("escape", "cancel", "Cancel")]
-
-        DEFAULT_CSS = """
-        FilePickerScreen { align: center middle; }
-        #file-dialog {
-            width: 96; max-width: 95%; height: 80%;
-            padding: 1 2; border: round $primary; background: $surface;
-        }
-        #file-title { text-style: bold; margin-bottom: 1; }
-        #file-path-row { height: auto; }
-        #file-path-row Label { width: auto; padding: 1 1 0 0; color: $text-muted; }
-        #file-path { width: 1fr; }
-        #file-up { margin-left: 1; min-width: 8; }
-        #file-tree { height: 1fr; border: solid $primary-muted; margin-top: 1; }
-        #file-error { height: auto; color: $error; margin-top: 1; }
-        #file-buttons { height: auto; margin-top: 1; align-horizontal: right; }
-        #file-buttons Button { margin-left: 2; }
-        """
-
-        def __init__(self, mode, directory, filename=""):
-            super().__init__()
-            self.mode = mode  # "open" or "save"
-            start = os.path.abspath(os.path.expanduser(directory or "."))
-            self.root_dir = start if os.path.isdir(start) else os.getcwd()
-            self.filename = filename
-
-        def compose(self) -> ComposeResult:
-            verb = "Open" if self.mode == "open" else "Save"
-            first = os.path.join(self.root_dir, self.filename)
-            with Vertical(id="file-dialog"):
-                yield Label(f"{verb} layout (JSON file)", id="file-title")
-                with Horizontal(id="file-path-row"):
-                    yield Label("File")
-                    yield Input(first, id="file-path")
-                    yield Button("Up", id="file-up", tooltip="Go to the parent folder")
-                yield JsonFilterTree(self.root_dir, id="file-tree")
-                yield Static("", id="file-error")
-                with Horizontal(id="file-buttons"):
-                    yield Button(verb, id="file-ok", variant="primary")
-                    yield Button("Cancel", id="file-cancel")
-
-        def on_mount(self) -> None:
-            target = "#file-tree" if self.mode == "open" else "#file-path"
-            self.query_one(target).focus()
-
-        def _error(self, message):
-            self.query_one("#file-error", Static).update(Text(message))
-
-        def _fill_path(self, directory):
-            """Put `directory` (plus the current file name when saving) in the box."""
-            box = self.query_one("#file-path", Input)
-            if self.mode == "save":
-                current = box.value.strip()
-                name = os.path.basename(current)
-                if not name or os.path.isdir(os.path.expanduser(current)):
-                    name = self.filename or "layout.json"
-                box.value = os.path.join(directory, name)
-            else:
-                box.value = os.path.join(directory, "")
-
-        def _show_dir(self, directory):
-            """Re-root the tree at `directory`."""
-            self.root_dir = os.path.abspath(directory)
-            self.query_one("#file-tree", JsonFilterTree).path = self.root_dir
-            self._fill_path(self.root_dir)
-
-        def _confirm(self):
-            raw = self.query_one("#file-path", Input).value.strip()
-            if not raw:
-                self._error("Type or pick a file name first.")
-                return
-            path = os.path.abspath(os.path.expanduser(raw))
-            if os.path.isdir(path):
-                self._show_dir(path)  # a folder: go into it
-                return
-            if self.mode == "open":
-                if not os.path.isfile(path):
-                    self._error(f"File not found: {path}")
-                    return
-            else:
-                if not path.lower().endswith(".json"):
-                    path += ".json"
-                parent = os.path.dirname(path)
-                if os.path.exists(parent) and not os.path.isdir(parent):
-                    self._error(f"Not a folder: {parent}")
-                    return
-            self.dismiss(path)
-
-        def on_directory_tree_file_selected(self, event) -> None:
-            event.stop()
-            self.query_one("#file-path", Input).value = str(event.path)
-            # Keyboard flow: Enter on a file, then Enter again to confirm
-            # (or edit the name first when saving).
-            self.query_one("#file-ok" if self.mode == "open" else "#file-path").focus()
-
-        def on_directory_tree_directory_selected(self, event) -> None:
-            event.stop()
-            self._fill_path(str(event.path))
-
-        def on_input_changed(self, event) -> None:
-            event.stop()  # keep the main form from reacting to this box
-            self._error("")
-
-        def on_input_submitted(self, event) -> None:
-            event.stop()
-            self._confirm()
-
-        def on_button_pressed(self, event) -> None:
-            event.stop()
-            if event.button.id == "file-ok":
-                self._confirm()
-            elif event.button.id == "file-up":
-                self._show_dir(os.path.dirname(self.root_dir))
-            else:
-                self.dismiss(None)
-
-        def action_cancel(self) -> None:
-            self.dismiss(None)
-
-    class ResultScreen(ModalScreen):
-        """Confirmation shown after the files have been written."""
-
-        BINDINGS: ClassVar[list[Binding]] = [Binding("escape", "close", "Close")]
-
-        DEFAULT_CSS = """
-        ResultScreen { align: center middle; }
-        #dialog {
-            width: 96; max-width: 95%; height: auto;
-            padding: 1 2; border: round $success; background: $surface;
-        }
-        #dialog-title { text-style: bold; color: $success; margin-bottom: 1; }
-        #dialog-buttons { height: auto; margin-top: 1; align-horizontal: right; }
-        #dialog-buttons Button { margin-left: 2; }
-        """
-
-        def __init__(self, report_lines):
-            super().__init__()
-            self.report_lines = report_lines
-
-        def compose(self) -> ComposeResult:
-            with Vertical(id="dialog"):
-                yield Label("Files generated", id="dialog-title")
-                yield Static(Text("\n".join(self.report_lines)))
-                with Horizontal(id="dialog-buttons"):
-                    yield Button("Keep editing", id="keep", variant="primary")
-                    yield Button("Quit", id="quit")
-
-        def on_button_pressed(self, event):
-            event.stop()
-            self.dismiss(event.button.id == "quit")
-
-        def action_close(self):
-            self.dismiss(False)
-
-    class ConfirmOverwriteScreen(ModalScreen):
-        """Ask before replacing existing generated files."""
-
-        BINDINGS: ClassVar[list[Binding]] = [Binding("escape", "cancel", "Cancel")]
-
-        DEFAULT_CSS = """
-        ConfirmOverwriteScreen { align: center middle; }
-        #confirm-dialog {
-            width: 72; max-width: 95%; height: auto;
-            padding: 1 2; border: round $warning; background: $surface;
-        }
-        #confirm-title { text-style: bold; color: $warning; margin-bottom: 1; }
-        #confirm-buttons { height: auto; margin-top: 1; align-horizontal: right; }
-        #confirm-buttons Button { margin-left: 2; }
-        """
-
-        def __init__(self, existing_files, message=None):
-            super().__init__()
-            self.existing_files = existing_files
-            self.message = message
-
-        def compose(self) -> ComposeResult:
-            names = ", ".join(self.existing_files)
-            with Vertical(id="confirm-dialog"):
-                yield Label("Overwrite existing files?", id="confirm-title")
-                yield Static(
-                    Text(
-                        self.message
-                        or f"{names} already exist in the output directory."
-                    )
-                )
-                with Horizontal(id="confirm-buttons"):
-                    yield Button("Cancel", id="cancel")
-                    yield Button("Overwrite", id="overwrite", variant="primary")
-
-        def on_button_pressed(self, event):
-            event.stop()
-            self.dismiss(event.button.id == "overwrite")
-
-        def action_cancel(self):
-            self.dismiss(False)
-
-    class CnnLayoutApp(App):
-        """Configure a CNN layout, preview the generated C files and write them."""
-
-        TITLE = "CNN layout generator"
-        SUB_TITLE = "writes cnn_layout.h and cnn_layout.c"
-
-        BINDINGS: ClassVar[list[Binding]] = [
-            Binding("ctrl+g", "generate", "Generate files", priority=True),
-            Binding("ctrl+o", "open_layout", "Open", priority=True),
-            Binding("ctrl+s", "save_layout", "Save", priority=True),
-            Binding("ctrl+q", "quit", "Quit"),
-            Binding("ctrl+x", "forced_quit_x", "Quit", show=False, priority=True),
-            Binding("ctrl+c", "forced_quit_c", "Quit", show=False, priority=True),
-        ]
-
-        CSS = """
-        #main { height: 1fr; padding: 0 1; }
-        #left { width: 78; border: round $primary; padding: 0 1; }
-        #left-tabs { height: 1fr; }
-        TabPane VerticalScroll { height: 1fr; }
-        #layout-content { height: 1fr; padding: 0 1 0 0; }
-        #training-content { height: 1fr; padding: 0 1 0 0; }
-        .section { text-style: bold; color: $accent; margin: 1 0 0 0; }
-        .field-row { height: auto; }
-        .field { height: auto; width: 1fr; margin-right: 2; }
-        .field.narrow { width: 16; }
-        .field Label { color: $text-muted; }
-        .hint { color: $text-muted; height: auto; }
-        #status {
-            height: auto; max-height: 11; padding: 1 0 0 0;
-            border-top: solid $primary-muted;
-        }
-        #stage-rows, #dense-rows { height: auto; }
-        .adv-head { height: 1; color: $text-muted; margin-top: 1; }
-        .adv-head Label { height: 1; }
-        .row { height: 3; }
-        .row Label { height: 3; content-align: left middle; }
-        .row Static { height: 3; content-align: left middle; }
-        .row Input { padding: 0 1; }
-        .row Select { height: 3; }
-        .row SelectCurrent { height: 3; border: none; padding: 0 1; }
-        .row SelectCurrent .arrow { padding: 0 0 0 1; }
-        .row SelectCurrent Static#label { text-wrap: nowrap; text-overflow: ellipsis; }
-        .c-kind { width: 8; }
-        .c-small { width: 8; }
-        .c-k { width: 8; }
-        .c-s { width: 8; }
-        .c-pad { width: 9; }
-        .c-act { width: 14; }
-        .c-lr { width: 9; }
-        .c-del { width: 4; min-width: 4; height: 3; padding: 0; }
-        .c-neuro { width: 8; }
-        .c-dact { width: 14; }
-        .dash { color: $text-muted; }
-        .add-row { height: auto; margin-top: 1; }
-        .add-row Button { margin-right: 1; }
-
-        #tabs { width: 1fr; margin-left: 1; }
-        #tabs TabPane > ScrollableContainer { height: 1fr; }
-        .preview { width: auto; padding: 0 1; }
-
-        #bottom { height: auto; padding: 0 1; }
-        #bottom Label { width: auto; padding: 1 1 0 0; color: $text-muted; }
-        #outdir { width: 1fr; }
-        #bottom Button { margin-left: 1; min-width: 10; }
-        """
-
-        def __init__(
-            self,
-            momentum=0.0,
-            lr_decay=1.0,
-            lr_multiplier=1.0,
-            output_dir=".",
-            overwrite=False,
-            initial=None,
-            layout_path=None,
-            save_default=None,
-        ):
-            super().__init__()
-            self.momentum_text = str(momentum)
-            self.lr_decay_text = str(lr_decay)
-            self.lr_mult_text = str(lr_multiplier)
-            self.outdir_text = output_dir
-            self.overwrite_default = overwrite
-            self.last_messages = []
-            self.last_outdir = output_dir
-            self.exit_message = None
-            self.has_clang_format = clang_format_available()
-            self._preview_timer = None
-
-            input_shape, stages, dense = recommend_topology(
-                "grayscale", 8, 8, 3, "small"
+                rest = code[m.end() : m.end() + 1]
+                if rest == "(":
+                    color = colors["func"]
+        spans.append(
+            ft.TextSpan(
+                text,
+                style=ft.TextStyle(color=color, font_family=MONO, size=SRC_SIZE),
             )
-            self.input_shape = tuple(input_shape)
-            self.stages = self._stage_rows_from_specs(stages)
-            self.dense_layers = self._dense_rows_from_specs(dense)
+        )
+    return spans
+
+# ------------------------------------------------------------------------------
+# Flet UI
+# ------------------------------------------------------------------------------
+
+if FLET_AVAILABLE:
+
+    class CnnLayoutFletApp:
+        """Edit a CNN layout, preview generated C code and write files."""
+
+        def __init__(self, page: ft.Page, args, loaded=None):
+            self.page = page
+            self.args = args
+
+            # model state
+            preset = PRESETS["shapes"]
             self.image_type = "grayscale"
             self.image_h = "8"
             self.image_w = "8"
             self.classes_text = "3"
-            # JSON layout file currently open / last saved, and the path that
-            # the Save dialog suggests when no file has been opened yet.
-            self.layout_path = os.path.abspath(layout_path) if layout_path else None
-            self.save_default = os.path.abspath(save_default) if save_default else None
-            if initial:
-                self._adopt(initial)
-            self._update_subtitle()
+            self.stages = self._stage_rows_from_specs(preset["cnn_stages"])
+            self.dense_rows = self._dense_rows_from_specs(preset["dense_layers"])
+            self.momentum_text = str(preset["momentum"])
+            self.lr_decay_text = str(preset["lr_decay"])
+            self.lr_mult_text = str(preset["lr_multiplier"])
+            self.outdir_text = args.output_dir or "."
+            self.overwrite_default = bool(args.overwrite)
 
-        def _adopt(self, data):
-            """Make the model (not the widgets) match a loaded layout."""
-            channels, height, width = data["input_shape"]
-            self.input_shape = (channels, height, width)
-            self.image_type = "grayscale" if channels == 1 else "color"
-            self.image_h = str(height)
-            self.image_w = str(width)
-            self.stages = self._stage_rows_from_specs(data["cnn_stages"])
-            self.dense_layers = self._dense_rows_from_specs(data["dense_layers"])
-            self.momentum_text = str(data["momentum"])
-            self.lr_decay_text = str(data["lr_decay"])
-            self.lr_mult_text = str(data["lr_multiplier"])
-            # The Classes box only validates (the output layer has its own
-            # neuron count), so mirror the output size when it is a valid value.
-            n_out = data["dense_layers"][-1][0]
-            if 2 <= n_out <= MAX_CLASSES:
-                self.classes_text = str(n_out)
+            if loaded:
+                self._adopt(loaded)
 
-        def _update_subtitle(self):
-            base = "writes cnn_layout.h and cnn_layout.c"
-            if self.layout_path:
-                self.sub_title = f"{os.path.basename(self.layout_path)} · {base}"
-            else:
-                self.sub_title = base
+            self.layout_path = os.path.abspath(args.load) if getattr(args, "load", None) else None
+            self.save_default = os.path.abspath(args.save) if getattr(args, "save", None) else None
 
-        # ---- model conversion ------------------------------------------------
+            # control refs
+            self.stage_rows_column = None
+            self.dense_rows_column = None
+            self.status_text = None
+            self.network_view = None
+            self.h_view = None
+            self.c_view = None
+            self.file_picker = None
+            self.image_type_dd = None
+            self.image_h_field = None
+            self.image_w_field = None
+            self.classes_field = None
+            self.momentum_field = None
+            self.lr_decay_field = None
+            self.lr_mult_field = None
+            self.output_dir_field = None
+            self._preview_task = None
+
+        # ---- model helpers ----
 
         @staticmethod
         def _padding_mode(padding, kernel):
-            return (
-                "same"
-                if tuple(padding) == (kernel[0] // 2, kernel[1] // 2)
-                else "valid"
-            )
+            return "same" if tuple(padding) == (kernel[0] // 2, kernel[1] // 2) else "valid"
 
         @classmethod
         def _stage_rows_from_specs(cls, specs):
@@ -2083,725 +1795,358 @@ if TEXTUAL_AVAILABLE:
                 k = spec["k"]
                 s = spec["s"]
                 if spec["kind"] == "conv":
-                    rows.append(
-                        {
-                            "kind": "conv",
-                            "out_c": str(spec["out_c"]),
-                            "k": f"{k[0]}x{k[1]}",
-                            "s": f"{s[0]}x{s[1]}",
-                            "p": cls._padding_mode(spec["p"], k),
-                            "af": str(spec["af"]).upper(),
-                            "lr": str(spec["lr"]),
-                        }
-                    )
+                    rows.append({
+                        "kind": "conv",
+                        "out_c": str(spec["out_c"]),
+                        "k": f"{k[0]}x{k[1]}",
+                        "s": f"{s[0]}x{s[1]}",
+                        "p": cls._padding_mode(spec.get("p", (k[0] // 2, k[1] // 2)), k),
+                        "af": str(spec["af"]).upper(),
+                        "lr": str(spec["lr"]),
+                    })
                 else:
-                    rows.append(
-                        {
-                            "kind": "pool",
-                            "k": f"{k[0]}x{k[1]}",
-                            "s": f"{s[0]}x{s[1]}",
-                        }
-                    )
+                    rows.append({"kind": "pool", "k": f"{k[0]}x{k[1]}", "s": f"{s[0]}x{s[1]}"})
             return rows
 
         @staticmethod
         def _dense_rows_from_specs(dense):
-            return [
-                {
-                    "neurons": str(item[0]),
-                    "act": str(item[1]).upper(),
-                    "lr": str(item[2]),
-                }
-                for item in dense
-            ]
+            return [{"neurons": str(item[0]), "act": str(item[1]).upper(), "lr": str(item[2])} for item in dense]
+
+        def _adopt(self, data):
+            channels, height, width = data["input_shape"]
+            self.image_type = "grayscale" if channels == 1 else "color"
+            self.image_h = str(height)
+            self.image_w = str(width)
+            self.stages = self._stage_rows_from_specs(data["cnn_stages"])
+            self.dense_rows = self._dense_rows_from_specs(data["dense_layers"])
+            self.momentum_text = str(data["momentum"])
+            self.lr_decay_text = str(data["lr_decay"])
+            self.lr_mult_text = str(data["lr_multiplier"])
+            n_out = data["dense_layers"][-1][0]
+            if 2 <= n_out <= MAX_CLASSES:
+                self.classes_text = str(n_out)
 
         @staticmethod
         def _new_stage(kind):
             if kind == "conv":
-                return {
-                    "kind": "conv",
-                    "out_c": "4",
-                    "k": "3x3",
-                    "s": "1x1",
-                    "p": "same",
-                    "af": "GELU",
-                    "lr": "0.002",
-                }
+                return {"kind": "conv", "out_c": "4", "k": "3x3", "s": "1x1", "p": "same", "af": "GELU", "lr": "0.002"}
             return {"kind": "pool", "k": "2x2", "s": "2x2"}
 
         @staticmethod
         def _new_dense():
             return {"neurons": "16", "act": "GELU", "lr": "0.005"}
 
-        # ---- layout -----------------------------------------------------------
+        # ---- build ----
 
-        def compose(self) -> ComposeResult:
-            yield Header()
-            with Horizontal(id="main"):
-                with Vertical(id="left"):
-                    with TabbedContent(id="left-tabs", initial="tab-layout"):
-                        with (
-                            TabPane("Layout", id="tab-layout"),
-                            VerticalScroll(id="layout-content"),
-                        ):
-                            yield Static("1. Data", classes="section")
-                            with Horizontal(classes="field-row"):
-                                with Vertical(classes="field"):
-                                    yield Label("Image type")
-                                    yield Select(
-                                        [
-                                            ("Grayscale", "grayscale"),
-                                            ("Color", "color"),
-                                        ],
-                                        value=self.image_type,
-                                        allow_blank=False,
-                                        id="g-color",
-                                    )
-                                with Vertical(classes="field narrow"):
-                                    yield Label("Height")
-                                    yield Input(
-                                        self.image_h,
-                                        id="g-h",
-                                        type="integer",
-                                        validators=[
-                                            Function(
-                                                _valid_image_dim,
-                                                f"4 to {MAX_IMAGE_DIM}",
-                                            )
-                                        ],
-                                    )
-                                with Vertical(classes="field narrow"):
-                                    yield Label("Width")
-                                    yield Input(
-                                        self.image_w,
-                                        id="g-w",
-                                        type="integer",
-                                        validators=[
-                                            Function(
-                                                _valid_image_dim,
-                                                f"4 to {MAX_IMAGE_DIM}",
-                                            )
-                                        ],
-                                    )
-                                with Vertical(classes="field narrow"):
-                                    yield Label("Classes")
-                                    yield Input(
-                                        self.classes_text,
-                                        id="g-classes",
-                                        type="integer",
-                                        validators=[
-                                            Function(
-                                                _valid_classes,
-                                                f"2 to {MAX_CLASSES}",
-                                            )
-                                        ],
-                                    )
-                            yield Static(
-                                "Images must be at least 4x4 pixels.",
-                                classes="hint",
-                            )
+        def build(self):
+            self.page.title = "CNN layout generator"
+            self.page.theme_mode = ft.ThemeMode.DARK
+            self.page.padding = 10
+            try:
+                self.page.window.width = 1400
+                self.page.window.height = 900
+                self.page.window.update()
+            except AttributeError:
+                self.page.window_width = 1400
+                self.page.window_height = 900
 
-                            yield Static("2. CNN stages", classes="section")
-                            with Horizontal(classes="adv-head"):
-                                yield Label("Stage", classes="c-kind")
-                                yield Label("Filters", classes="c-small")
-                                yield Label("Kernel", classes="c-k")
-                                yield Label("Stride", classes="c-s")
-                                yield Label("Padding", classes="c-pad")
-                                yield Label("Activation", classes="c-act")
-                                yield Label("LR", classes="c-lr")
-                                yield Label("", classes="c-del")
-                            yield Vertical(id="stage-rows")
-                            with Horizontal(classes="add-row"):
-                                yield Button("+ Conv", id="add-conv")
-                                yield Button("+ Pool", id="add-pool")
+            self.file_picker = ft.FilePicker()
+            self.page.services.append(self.file_picker)
 
-                            yield Static("3. Dense head", classes="section")
-                            with Horizontal(classes="adv-head"):
-                                yield Label("Layer", classes="c-kind")
-                                yield Label("Neurons", classes="c-neuro")
-                                yield Label("Activation", classes="c-dact")
-                                yield Label("LR", classes="c-lr")
-                                yield Label("", classes="c-del")
-                            yield Vertical(id="dense-rows")
-                            with Horizontal(classes="add-row"):
-                                yield Button("+ Dense", id="add-dense")
-                            yield Static(
-                                "Tip: each pool step shrinks the image. If a pool "
-                                "does not fit, reduce the pool window or use a "
-                                "larger image.",
-                                classes="hint",
-                            )
+            header = ft.Column([
+                ft.Text("CNN layout generator", size=20, weight=ft.FontWeight.BOLD),
+                ft.Text("writes cnn_layout.h and cnn_layout.c", size=12, color=ft.Colors.GREY_500),
+            ], spacing=0)
 
-                        with (
-                            TabPane("Training", id="tab-training"),
-                            VerticalScroll(id="training-content"),
-                        ):
-                            yield Static("Training defaults", classes="section")
-                            with Horizontal(classes="field-row"):
-                                with Vertical(classes="field"):
-                                    yield Label("Momentum")
-                                    yield Input(
-                                        self.momentum_text,
-                                        id="g-momentum",
-                                        type="number",
-                                        validators=[
-                                            Function(_valid_momentum, "0 to < 1")
-                                        ],
-                                    )
-                                    yield Static(
-                                        "0 = off; 0.8-0.9 smooths",
-                                        classes="hint",
-                                    )
-                                with Vertical(classes="field"):
-                                    yield Label("LR decay")
-                                    yield Input(
-                                        self.lr_decay_text,
-                                        id="g-lr-decay",
-                                        type="number",
-                                        validators=[Function(_valid_positive, "> 0")],
-                                    )
-                                    yield Static("1 = constant; > 0", classes="hint")
-                                with Vertical(classes="field"):
-                                    yield Label("LR multiplier")
-                                    yield Input(
-                                        self.lr_mult_text,
-                                        id="g-lr-mult",
-                                        type="number",
-                                        validators=[Function(_valid_positive, "> 0")],
-                                    )
-                                    yield Static("1 = unchanged; > 0", classes="hint")
-                    yield Static(id="status")
-                with TabbedContent(id="tabs", initial="tab-net"):
-                    with TabPane("Network", id="tab-net"), ScrollableContainer():
-                        yield Static(id="network", classes="preview")
-                    with TabPane("cnn_layout.h", id="tab-h"), ScrollableContainer():
-                        yield Static(id="hview", classes="preview")
-                    with TabPane("cnn_layout.c", id="tab-c"), ScrollableContainer():
-                        yield Static(id="cview", classes="preview")
-            with Horizontal(id="bottom"):
-                yield Label("Output directory")
-                yield Input(self.outdir_text, id="outdir")
-                yield Button(
-                    "Browse", id="browse", tooltip="Choose the output directory"
+            self.image_type_dd = ft.Dropdown(
+                label="Image type", value=self.image_type, width=140,
+                options=[ft.dropdown.Option("grayscale", "Grayscale"), ft.dropdown.Option("color", "Color")],
+                on_select=lambda e: self._set_and_preview("image_type", e.control.value),
+            )
+            self.image_h_field = ft.TextField(label="Height", value=self.image_h, width=90, on_change=self._on_simple_change)
+            self.image_w_field = ft.TextField(label="Width", value=self.image_w, width=90, on_change=self._on_simple_change)
+            self.classes_field = ft.TextField(label="Classes", value=self.classes_text, width=90, on_change=self._on_simple_change)
+            self.momentum_field = ft.TextField(label="Momentum", value=self.momentum_text, width=110, on_change=self._on_simple_change)
+            self.lr_decay_field = ft.TextField(label="LR decay", value=self.lr_decay_text, width=110, on_change=self._on_simple_change)
+            self.lr_mult_field = ft.TextField(label="LR multiplier", value=self.lr_mult_text, width=110, on_change=self._on_simple_change)
+
+            top_row = ft.Row([
+                self.image_type_dd, self.image_h_field, self.image_w_field, self.classes_field,
+                self.momentum_field, self.lr_decay_field, self.lr_mult_field,
+            ], spacing=10, wrap=True)
+
+            self.stage_rows_column = ft.Column(spacing=4, scroll=ft.ScrollMode.AUTO)
+            self.dense_rows_column = ft.Column(spacing=4, scroll=ft.ScrollMode.AUTO)
+            self.status_text = ft.Text("", size=13, font_family=MONO)
+
+            stage_header = ft.Row([
+                ft.Text("Stage", width=70, size=12, color=ft.Colors.GREY_500),
+                ft.Text("Filters", width=70, size=12, color=ft.Colors.GREY_500),
+                ft.Text("Kernel", width=80, size=12, color=ft.Colors.GREY_500),
+                ft.Text("Stride", width=80, size=12, color=ft.Colors.GREY_500),
+                ft.Text("Padding", width=90, size=12, color=ft.Colors.GREY_500),
+                ft.Text("Activation", width=150, size=12, color=ft.Colors.GREY_500),
+                ft.Text("LR", width=90, size=12, color=ft.Colors.GREY_500),
+                ft.Text("", width=40),
+            ], spacing=6)
+
+            dense_header = ft.Row([
+                ft.Text("Layer", width=80, size=12, color=ft.Colors.GREY_500),
+                ft.Text("Neurons", width=90, size=12, color=ft.Colors.GREY_500),
+                ft.Text("Activation", width=150, size=12, color=ft.Colors.GREY_500),
+                ft.Text("LR", width=90, size=12, color=ft.Colors.GREY_500),
+                ft.Text("", width=40),
+            ], spacing=6)
+
+            left_panel = ft.Container(
+                content=ft.Column([
+                    ft.Text("CNN stages", size=14, weight=ft.FontWeight.BOLD),
+                    stage_header,
+                    ft.Container(self.stage_rows_column, expand=True),
+                    ft.Row([
+                        ft.Button("+ Conv", on_click=lambda e: self._add_stage("conv")),
+                        ft.Button("+ Pool", on_click=lambda e: self._add_stage("pool")),
+                    ], spacing=8),
+                    ft.Divider(),
+                    ft.Text("Dense head", size=14, weight=ft.FontWeight.BOLD),
+                    dense_header,
+                    ft.Container(self.dense_rows_column, height=220),
+                    ft.Row([ft.Button("+ Dense", on_click=self._add_dense)], spacing=8),
+                    ft.Container(self.status_text, padding=6, border=ft.Border.only(top=ft.BorderSide(1, ft.Colors.GREY_800))),
+                ], spacing=6, expand=True),
+                border=ft.Border.all(1, ft.Colors.GREY_700), border_radius=8, padding=10, width=760,
+            )
+
+            self.network_view = ft.Container(expand=True)
+            self.h_view = ft.Text("", selectable=True, font_family=MONO, size=SRC_SIZE, no_wrap=True, color="#F6F3E8")
+            self.c_view = ft.Text("", selectable=True, font_family=MONO, size=SRC_SIZE, no_wrap=True, color="#F6F3E8")
+
+            def scroll_tab(content, bgcolor=None):
+                return ft.Container(
+                    content=ft.Column([
+                        ft.Row([
+                            ft.Container(content=content, padding=ft.Padding.only(bottom=24))
+                        ], scroll=ft.ScrollMode.ALWAYS, vertical_alignment=ft.CrossAxisAlignment.START)
+                    ], scroll=ft.ScrollMode.AUTO, expand=True),
+                    expand=True, bgcolor=bgcolor, padding=8, alignment=ft.Alignment.TOP_LEFT,
                 )
-                yield Button(
-                    "Open",
-                    id="open",
-                    tooltip="Open the network parameters from a JSON file (Ctrl+O)",
-                )
-                yield Button(
-                    "Save",
-                    id="save",
-                    tooltip="Save the network parameters to a JSON file (Ctrl+S)",
-                )
-            yield Footer()
+
+            right_tabs = ft.Tabs(
+                length=3, selected_index=0, animation_duration=0, expand=True,
+                content=ft.Column(expand=True, controls=[
+                    ft.TabBar(tabs=[ft.Tab(label="Network"), ft.Tab(label="cnn_layout.h"), ft.Tab(label="cnn_layout.c")]),
+                    ft.TabBarView(expand=True, controls=[
+                        scroll_tab(self.network_view),
+                        scroll_tab(self.h_view, bgcolor=ft.Colors.BLACK),
+                        scroll_tab(self.c_view, bgcolor=ft.Colors.BLACK),
+                    ]),
+                ]),
+            )
+            right_panel = ft.Container(content=right_tabs, expand=True, border=ft.Border.all(1, ft.Colors.GREY_700), border_radius=8, padding=4)
+
+            main_row = ft.Row([left_panel, right_panel], spacing=10, expand=True)
+
+            self.output_dir_field = ft.TextField(label="Output directory", value=self.outdir_text, expand=True, on_change=lambda e: setattr(self, 'outdir_text', e.control.value))
+            bottom_row = ft.Row([
+                self.output_dir_field,
+                ft.Button("Browse", icon=ft.Icons.FOLDER_OPEN, on_click=self._on_browse),
+                ft.Button("Open", icon=ft.Icons.FOLDER, on_click=self._on_open_layout),
+                ft.Button("Save", icon=ft.Icons.SAVE, on_click=self._on_save_layout),
+                ft.FilledButton("Generate", icon=ft.Icons.BUILD, on_click=self._on_generate),
+            ], spacing=8)
+
+            self.page.add(ft.Column([header, top_row, main_row, bottom_row], spacing=10, expand=True))
+            self.page.update()
+            self._rebuild_stage_rows()
+            self._rebuild_dense_rows()
+            self._schedule_preview()
+
+        # ---- row building ----
+
+        def _rebuild_stage_rows(self):
+            self.stage_rows_column.controls = [self._make_stage_row(i) for i in range(len(self.stages))]
+            self._safe_update()
+
+        def _rebuild_dense_rows(self):
+            self.dense_rows_column.controls = [self._make_dense_row(i) for i in range(len(self.dense_rows))]
+            self._safe_update()
 
         def _make_stage_row(self, i):
             row = self.stages[i]
-            if row["kind"] == "conv":
+            kind = row["kind"]
+            if kind == "conv":
                 conv_n = sum(1 for s in self.stages[:i] if s["kind"] == "conv") + 1
-                kernels = _with_current(GEOMETRY_KERNELS, row["k"])
-                strides = _with_current(STRIDES, row["s"])
-                pads = _with_current(["same", "valid"], row["p"])
-                cells = [
-                    Label(f"Conv {conv_n}", classes="c-kind"),
-                    Input(
-                        row["out_c"],
-                        id=f"st-{i}-out",
-                        type="integer",
-                        classes="c-small",
-                        validators=[Function(_valid_neurons, f"1 to {MAX_NEURONS}")],
-                    ),
-                    Select(
-                        [(v, v) for v in kernels],
-                        value=row["k"],
-                        allow_blank=False,
-                        id=f"st-{i}-k",
-                        classes="c-k",
-                    ),
-                    Select(
-                        [(v, v) for v in strides],
-                        value=row["s"],
-                        allow_blank=False,
-                        id=f"st-{i}-s",
-                        classes="c-s",
-                    ),
-                    Select(
-                        [(v, v) for v in pads],
-                        value=row["p"],
-                        allow_blank=False,
-                        id=f"st-{i}-p",
-                        classes="c-pad",
-                    ),
-                    Select(
-                        [(a, a) for a in sorted(CONV_ACTIVATIONS)],
-                        value=row["af"],
-                        allow_blank=False,
-                        id=f"st-{i}-af",
-                        classes="c-act",
-                    ),
-                    Input(
-                        row["lr"],
-                        id=f"st-{i}-lr",
-                        type="number",
-                        classes="c-lr",
-                        validators=[Function(_valid_rate, ">= 0")],
-                    ),
-                    Button("✕", id=f"st-{i}-del", classes="c-del"),
+                name = f"Conv {conv_n}"
+                out_field = ft.TextField(value=row["out_c"], width=70, content_padding=8, text_size=12,
+                    on_change=lambda e, idx=i: self._set_stage(idx, "out_c", e.control.value))
+                k_dd = ft.Dropdown(value=row["k"], width=80, text_size=12, content_padding=8,
+                    options=[ft.dropdown.Option(v) for v in _with_current(GEOMETRY_KERNELS, row["k"])],
+                    on_select=lambda e, idx=i: self._set_stage(idx, "k", e.control.value))
+                s_dd = ft.Dropdown(value=row["s"], width=80, text_size=12, content_padding=8,
+                    options=[ft.dropdown.Option(v) for v in _with_current(STRIDES, row["s"])],
+                    on_select=lambda e, idx=i: self._set_stage(idx, "s", e.control.value))
+                p_dd = ft.Dropdown(value=row["p"], width=90, text_size=12, content_padding=8,
+                    options=[ft.dropdown.Option(v) for v in _with_current(["same", "valid"], row["p"])],
+                    on_select=lambda e, idx=i: self._set_stage(idx, "p", e.control.value))
+                af_dd = ft.Dropdown(value=row["af"], width=150, text_size=12, content_padding=8,
+                    options=[ft.dropdown.Option(a) for a in sorted(CONV_ACTIVATIONS)],
+                    on_select=lambda e, idx=i: self._set_stage(idx, "af", e.control.value))
+                lr_field = ft.TextField(value=row["lr"], width=90, content_padding=8, text_size=12,
+                    on_change=lambda e, idx=i: self._set_stage(idx, "lr", e.control.value))
+                controls = [
+                    ft.Container(ft.Text(name, size=12), width=70),
+                    out_field, k_dd, s_dd, p_dd, af_dd, lr_field,
+                    ft.IconButton(icon=ft.Icons.CLOSE, icon_size=16, width=40, on_click=lambda e, idx=i: self._remove_stage(idx)),
                 ]
             else:
                 pool_n = sum(1 for s in self.stages[:i] if s["kind"] == "pool") + 1
-                kernels = _with_current(POOL_KERNELS, row["k"])
-                strides = _with_current(STRIDES, row["s"])
-                cells = [
-                    Label(f"Pool {pool_n}", classes="c-kind"),
-                    Static("—", classes="c-small dash"),
-                    Select(
-                        [(v, v) for v in kernels],
-                        value=row["k"],
-                        allow_blank=False,
-                        id=f"st-{i}-k",
-                        classes="c-k",
-                    ),
-                    Select(
-                        [(v, v) for v in strides],
-                        value=row["s"],
-                        allow_blank=False,
-                        id=f"st-{i}-s",
-                        classes="c-s",
-                    ),
-                    Static("—", classes="c-pad dash"),
-                    Static("—", classes="c-act dash"),
-                    Static("—", classes="c-lr dash"),
-                    Button("✕", id=f"st-{i}-del", classes="c-del"),
+                name = f"Pool {pool_n}"
+                k_dd = ft.Dropdown(value=row["k"], width=80, text_size=12, content_padding=8,
+                    options=[ft.dropdown.Option(v) for v in _with_current(POOL_KERNELS, row["k"])],
+                    on_select=lambda e, idx=i: self._set_stage(idx, "k", e.control.value))
+                s_dd = ft.Dropdown(value=row["s"], width=80, text_size=12, content_padding=8,
+                    options=[ft.dropdown.Option(v) for v in _with_current(STRIDES, row["s"])],
+                    on_select=lambda e, idx=i: self._set_stage(idx, "s", e.control.value))
+                controls = [
+                    ft.Container(ft.Text(name, size=12), width=70),
+                    ft.Container(ft.Text("—", color=ft.Colors.GREY_500), width=70),
+                    k_dd, s_dd,
+                    ft.Container(ft.Text("—", color=ft.Colors.GREY_500), width=90),
+                    ft.Container(ft.Text("—", color=ft.Colors.GREY_500), width=150),
+                    ft.Container(ft.Text("—", color=ft.Colors.GREY_500), width=90),
+                    ft.IconButton(icon=ft.Icons.CLOSE, icon_size=16, width=40, on_click=lambda e, idx=i: self._remove_stage(idx)),
                 ]
-            return Horizontal(*cells, classes="row", id=f"st-row-{i}")
+            return ft.Row(controls, spacing=6, vertical_alignment=ft.CrossAxisAlignment.CENTER)
 
         def _make_dense_row(self, i):
-            row = self.dense_layers[i]
-            last = len(self.dense_layers) - 1
+            row = self.dense_rows[i]
+            last = len(self.dense_rows) - 1
             name = "Output" if i == last else f"Hidden {i + 1}"
-            cells = [
-                Label(name, classes="c-kind"),
-                Input(
-                    row["neurons"],
-                    id=f"dn-{i}-n",
-                    type="integer",
-                    classes="c-neuro",
-                    validators=[Function(_valid_neurons, f"1 to {MAX_NEURONS}")],
-                ),
-                Select(
-                    [(a, a) for a in sorted(DENSE_ACTIVATIONS)],
-                    value=row["act"],
-                    allow_blank=False,
-                    id=f"dn-{i}-af",
-                    classes="c-dact",
-                ),
-                Input(
-                    row["lr"],
-                    id=f"dn-{i}-lr",
-                    type="number",
-                    classes="c-lr",
-                    validators=[Function(_valid_rate, ">= 0")],
-                ),
-                Button("✕", id=f"dn-{i}-del", classes="c-del"),
-            ]
-            return Horizontal(*cells, classes="row", id=f"dn-row-{i}")
+            neurons = ft.TextField(value=row["neurons"], width=90, content_padding=8, text_size=12,
+                on_change=lambda e, idx=i: self._set_dense(idx, "neurons", e.control.value))
+            act = ft.Dropdown(value=row["act"], width=150, text_size=12, content_padding=8,
+                options=[ft.dropdown.Option(a) for a in sorted(DENSE_ACTIVATIONS)],
+                on_select=lambda e, idx=i: self._set_dense(idx, "act", e.control.value))
+            lr = ft.TextField(value=row["lr"], width=90, content_padding=8, text_size=12,
+                on_change=lambda e, idx=i: self._set_dense(idx, "lr", e.control.value))
+            return ft.Row([
+                ft.Container(ft.Text(name, size=12), width=80),
+                neurons, act, lr,
+                ft.IconButton(icon=ft.Icons.CLOSE, icon_size=16, width=40, on_click=lambda e, idx=i: self._remove_dense(idx)),
+            ], spacing=6, vertical_alignment=ft.CrossAxisAlignment.CENTER)
 
-        async def rebuild_advanced_rows(self):
-            tabs = self.query_one("#left-tabs", TabbedContent)
-            active = tabs.active
-            stage_box = self.query_one("#stage-rows", Vertical)
-            await stage_box.remove_children()
-            await stage_box.mount_all(
-                [self._make_stage_row(i) for i in range(len(self.stages))]
-            )
-            dense_box = self.query_one("#dense-rows", Vertical)
-            await dense_box.remove_children()
-            await dense_box.mount_all(
-                [self._make_dense_row(i) for i in range(len(self.dense_layers))]
-            )
-            if tabs.active != active:
-                tabs.active = active
-            self.schedule_preview()
+        # ---- state updates ----
 
-        def sync_advanced_rows(self):
-            """Copy the current Advanced widget values into the model."""
-            for i, row in enumerate(self.stages):
-                try:
-                    if row["kind"] == "conv":
-                        row["out_c"] = self.query_one(f"#st-{i}-out", Input).value
-                        row["p"] = self.query_one(f"#st-{i}-p", Select).value
-                        row["af"] = self.query_one(f"#st-{i}-af", Select).value
-                        row["lr"] = self.query_one(f"#st-{i}-lr", Input).value
-                    row["k"] = self.query_one(f"#st-{i}-k", Select).value
-                    row["s"] = self.query_one(f"#st-{i}-s", Select).value
-                except NoMatches:
-                    pass
-            for i, row in enumerate(self.dense_layers):
-                try:
-                    row["neurons"] = self.query_one(f"#dn-{i}-n", Input).value
-                    row["act"] = self.query_one(f"#dn-{i}-af", Select).value
-                    row["lr"] = self.query_one(f"#dn-{i}-lr", Input).value
-                except NoMatches:
-                    pass
+        def _set_and_preview(self, name, value):
+            setattr(self, name, value)
+            self._schedule_preview()
 
-        async def on_mount(self):
-            self.query_one("#left").border_title = "Layout"
-            try:
-                self.theme_changed_signal.subscribe(
-                    self, lambda _theme: self.schedule_preview()
-                )
-            except AttributeError:
-                pass
-            await self.rebuild_advanced_rows()
+        def _on_simple_change(self, e):
+            # sync from fields
+            self.image_h = self.image_h_field.value
+            self.image_w = self.image_w_field.value
+            self.classes_text = self.classes_field.value
+            self.momentum_text = self.momentum_field.value
+            self.lr_decay_text = self.lr_decay_field.value
+            self.lr_mult_text = self.lr_mult_field.value
+            self._schedule_preview()
 
-        # ---- events -----------------------------------------------------------
+        def _set_stage(self, i, key, value):
+            if i < len(self.stages) and isinstance(value, str):
+                self.stages[i][key] = value
+                self._schedule_preview()
 
-        def on_input_changed(self, event):
-            self.schedule_preview()
+        def _set_dense(self, i, key, value):
+            if i < len(self.dense_rows) and isinstance(value, str):
+                self.dense_rows[i][key] = value
+                self._schedule_preview()
 
-        def on_select_changed(self, event):
-            self.schedule_preview()
-
-        def on_tabbed_content_tab_activated(self, event):
-            if event.tabbed_content.id == "left-tabs":
-                self.schedule_preview()
-
-        async def on_button_pressed(self, event):
-            bid = event.button.id or ""
-            if bid == "browse":
-                self.action_browse()
-            elif bid == "open":
-                self.action_open_layout()
-            elif bid == "save":
-                self.action_save_layout()
-            elif bid == "generate":
-                self.action_generate()
-            elif bid in ("add-conv", "add-pool", "add-dense"):
-                await self._add_row(bid)
-            elif bid.startswith("st-") and bid.endswith("-del"):
-                parts = bid.split("-")
-                if len(parts) == 3 and parts[1].isdigit():
-                    await self._remove_stage(int(parts[1]))
-            elif bid.startswith("dn-") and bid.endswith("-del"):
-                parts = bid.split("-")
-                if len(parts) == 3 and parts[1].isdigit():
-                    await self._remove_dense(int(parts[1]))
-
-        async def _add_row(self, which):
-            self.sync_advanced_rows()
-            if which == "add-conv":
-                if len(self.stages) >= MAX_STAGES:
-                    self.notify(
-                        f"At most {MAX_STAGES} CNN stages are supported here.",
-                        severity="warning",
-                    )
-                    return
-                self.stages.append(self._new_stage("conv"))
-            elif which == "add-pool":
-                if len(self.stages) >= MAX_STAGES:
-                    self.notify(
-                        f"At most {MAX_STAGES} CNN stages are supported here.",
-                        severity="warning",
-                    )
-                    return
-                self.stages.append(self._new_stage("pool"))
-            else:
-                if len(self.dense_layers) >= MAX_DENSE:
-                    self.notify(
-                        f"At most {MAX_DENSE} dense layers are supported here.",
-                        severity="warning",
-                    )
-                    return
-                self.dense_layers.insert(
-                    max(0, len(self.dense_layers) - 1), self._new_dense()
-                )
-            await self.rebuild_advanced_rows()
-
-        async def _remove_stage(self, index):
-            if index < 0 or index >= len(self.stages):
+        def _add_stage(self, kind):
+            if len(self.stages) >= MAX_STAGES:
+                self._show_message("Limit reached", f"At most {MAX_STAGES} CNN stages are supported.")
                 return
-            self.sync_advanced_rows()
+            self.stages.append(self._new_stage(kind))
+            self._rebuild_stage_rows()
+            self._schedule_preview()
+
+        def _add_dense(self, e=None):
+            if len(self.dense_rows) >= MAX_DENSE:
+                self._show_message("Limit reached", f"At most {MAX_DENSE} dense layers are supported.")
+                return
+            self.dense_rows.insert(max(0, len(self.dense_rows) - 1), self._new_dense())
+            self._rebuild_dense_rows()
+            self._schedule_preview()
+
+        def _remove_stage(self, i):
+            if i < 0 or i >= len(self.stages):
+                return
             if len(self.stages) <= 1:
-                self.notify(
-                    "Keep at least one CNN stage; edit it instead.",
-                    severity="warning",
-                )
+                self._show_message("Cannot remove", "Keep at least one CNN stage.")
                 return
-            del self.stages[index]
-            await self.rebuild_advanced_rows()
+            del self.stages[i]
+            self._rebuild_stage_rows()
+            self._schedule_preview()
 
-        async def _remove_dense(self, index):
-            if index < 0 or index >= len(self.dense_layers):
+        def _remove_dense(self, i):
+            if i < 0 or i >= len(self.dense_rows):
                 return
-            self.sync_advanced_rows()
-            if len(self.dense_layers) <= 2:
-                self.notify(
-                    "Keep at least one hidden dense layer and the output layer.",
-                    severity="warning",
-                )
+            if len(self.dense_rows) <= 2:
+                self._show_message("Cannot remove", "Keep at least one hidden dense layer and the output layer.")
                 return
-            del self.dense_layers[index]
-            await self.rebuild_advanced_rows()
+            del self.dense_rows[i]
+            self._rebuild_dense_rows()
+            self._schedule_preview()
 
-        # ---- actions ----------------------------------------------------------
+        # ---- validation / preview ----
 
-        def action_browse(self):
-            start = self.query_one("#outdir", Input).value.strip() or "."
-            self.push_screen(BrowseDirScreen(start), self._set_outdir)
-
-        def _set_outdir(self, path: str | None) -> None:
-            if path:
-                self.query_one("#outdir", Input).value = path
-
-        # ---- layout files (JSON) -----------------------------------------------
-
-        def _picker_start(self):
-            """(folder, file name) the Open/Save dialogs start with."""
-            known = self.layout_path or self.save_default
-            if known:
-                return os.path.dirname(known), os.path.basename(known)
-            outdir = os.path.abspath(
-                os.path.expanduser(
-                    self.query_one("#outdir", Input).value.strip() or "."
-                )
-            )
-            return (
-                outdir if os.path.isdir(outdir) else os.getcwd()
-            ), DEFAULT_LAYOUT_FILE
-
-        def action_open_layout(self):
-            if isinstance(self.screen, ModalScreen):
-                return
-            directory, name = self._picker_start()
-            known = self.layout_path and os.path.isfile(self.layout_path)
-            self.push_screen(
-                FilePickerScreen("open", directory, name if known else ""),
-                self._open_chosen,
-            )
-
-        async def _open_chosen(self, path):
-            if not path:
-                return
-            try:
-                data = load_layout_file(path)
-                check_ui_limits(data)
-            except ValueError as exc:
-                self.notify(
-                    f"Could not open the layout: {exc}",
-                    severity="error",
-                    timeout=10,
-                    markup=False,
-                )
-                return
-            await self.load_layout(data)
-            self.layout_path = path
-            self._update_subtitle()
-            self.notify(f"Opened {path}", markup=False)
-
-        async def load_layout(self, data):
-            """Replace the whole form with a loaded layout."""
-            self._adopt(data)
-            # Rebuild the rows first: collect() reads the widgets back.
-            await self.rebuild_advanced_rows()
-            self.query_one("#g-color", Select).value = self.image_type
-            self.query_one("#g-h", Input).value = self.image_h
-            self.query_one("#g-w", Input).value = self.image_w
-            n_out = data["dense_layers"][-1][0]
-            if 2 <= n_out <= MAX_CLASSES:
-                self.query_one("#g-classes", Input).value = self.classes_text
-            self.query_one("#g-momentum", Input).value = self.momentum_text
-            self.query_one("#g-lr-decay", Input).value = self.lr_decay_text
-            self.query_one("#g-lr-mult", Input).value = self.lr_mult_text
-            self.schedule_preview()
-
-        def action_save_layout(self):
-            if isinstance(self.screen, ModalScreen):
-                return
-            params, errors = self.collect()
-            if errors:
-                self.notify(
-                    "Fix the highlighted fields before saving.", severity="error"
-                )
-                return
-            directory, name = self._picker_start()
-            self.push_screen(
-                FilePickerScreen("save", directory, name),
-                lambda path: self._save_chosen(params, path),
-            )
-
-        def _save_chosen(self, params, path):
-            if not path:
-                return
-            if os.path.exists(path) and path != self.layout_path:
-                self.push_screen(
-                    ConfirmOverwriteScreen(
-                        [os.path.basename(path)], f"{path} already exists. Replace it?"
-                    ),
-                    lambda ok: ok and self._write_layout(params, path),
-                )
-            else:
-                self._write_layout(params, path)
-
-        def _write_layout(self, params, path):
-            data = layout_to_dict(
-                params["input_shape"],
-                params["cnn_stages"],
-                params["dense_layers"],
-                params["momentum"],
-                params["lr_decay"],
-                params["lr_multiplier"],
-            )
-            try:
-                os.makedirs(os.path.dirname(path), exist_ok=True)
-                save_layout_file(path, data)
-            except OSError as exc:
-                self.notify(
-                    f"Could not save the layout: {exc}",
-                    severity="error",
-                    timeout=10,
-                    markup=False,
-                )
-                return
-            self.layout_path = path
-            self._update_subtitle()
-            self.notify(f"Saved {path}", markup=False)
-
-        def action_generate(self):
-            params, errors = self.collect()
-            if errors:
-                self.notify("Fix the highlighted fields first.", severity="error")
-                self.update_preview()
-                return
-            outdir = self.query_one("#outdir", Input).value.strip() or "."
-            existing = [
-                name
-                for name in (CNN_HEADER_NAME, CNN_SOURCE_NAME)
-                if os.path.exists(os.path.join(outdir, name))
-            ]
-            if existing and not self.overwrite_default:
-                self.push_screen(
-                    ConfirmOverwriteScreen(existing),
-                    lambda overwrite: (
-                        overwrite
-                        and self._finish_generate(params, outdir, overwrite=True)
-                    ),
-                )
-            else:
-                self._finish_generate(params, outdir, overwrite=bool(existing))
-
-        def _finish_generate(self, params, outdir, overwrite=False):
-            try:
-                os.makedirs(outdir, exist_ok=True)
-                header, source = render_files(
-                    params["input_shape"],
-                    params["stages"],
-                    params["dense"],
-                    params["loss"],
-                    params["lr_decay"],
-                    params["lr_multiplier"],
-                )
-                messages = write_outputs(outdir, header, source, overwrite=overwrite)
-            except OSError as exc:
-                self.notify(f"Could not write the files: {exc}", severity="error")
-                return
-            self.last_messages = messages
-            self.last_outdir = os.path.abspath(outdir)
-            report = (
-                [f"Written to {self.last_outdir}", ""]
-                + messages
-                + ["", "Next steps (C):"]
-                + NEXT_STEPS_C
-            )
-            self.push_screen(ResultScreen(report), self._after_result)
-
-        def _after_result(self, quit_requested):
-            if quit_requested:
-                self.exit()
-
-        def _forced_quit(self, key):
-            self.exit_message = f"CNN Layout Generator: forced close ({key})."
-            self.exit()
-
-        def action_forced_quit_c(self):
-            self._forced_quit("Ctrl+C")
-
-        def action_forced_quit_x(self):
-            self._forced_quit("Ctrl+X")
-
-        # ---- validation and preview -------------------------------------------
-
-        def _read_training(self):
+        def collect(self):
             errors = []
-            momentum = _to_float(self.query_one("#g-momentum", Input).value)
-            if momentum is None or not 0 <= momentum < 1:
-                errors.append(
-                    "Momentum must be a number from 0 up to (not including) 1. "
-                    "Use 0 to turn it off."
-                )
-                momentum = 0.0
-            lr_decay = _to_float(self.query_one("#g-lr-decay", Input).value)
-            if lr_decay is None or lr_decay <= 0:
-                errors.append(
-                    "LR decay must be a number greater than 0. Use 1 for a constant rate."
-                )
-                lr_decay = 1.0
-            lr_multiplier = _to_float(self.query_one("#g-lr-mult", Input).value)
-            if lr_multiplier is None or lr_multiplier <= 0:
-                errors.append(
-                    "LR multiplier must be a number greater than 0. Use 1 for no multiplier."
-                )
-                lr_multiplier = 1.0
-            return (momentum, lr_decay, lr_multiplier), errors
-
-        def _parse_layout(self):
-            errors = []
-            image_type = self.query_one("#g-color", Select).value
+            image_type = self.image_type_dd.value if self.image_type_dd else self.image_type
             if image_type not in ("grayscale", "color"):
                 image_type = "grayscale"
-            h = _to_int(self.query_one("#g-h", Input).value)
+            h = _to_int(self.image_h_field.value if self.image_h_field else self.image_h)
+            w = _to_int(self.image_w_field.value if self.image_w_field else self.image_w)
+            n_classes = _to_int(self.classes_field.value if self.classes_field else self.classes_text)
             if h is None or not 4 <= h <= MAX_IMAGE_DIM:
-                errors.append(
-                    f"Image height must be a whole number from 4 to {MAX_IMAGE_DIM}."
-                )
-            w = _to_int(self.query_one("#g-w", Input).value)
+                errors.append(f"Image height must be a whole number from 4 to {MAX_IMAGE_DIM}.")
             if w is None or not 4 <= w <= MAX_IMAGE_DIM:
-                errors.append(
-                    f"Image width must be a whole number from 4 to {MAX_IMAGE_DIM}."
-                )
-            n_classes = _to_int(self.query_one("#g-classes", Input).value)
+                errors.append(f"Image width must be a whole number from 4 to {MAX_IMAGE_DIM}.")
             if n_classes is None or not 2 <= n_classes <= MAX_CLASSES:
-                errors.append(
-                    f"Classes must be a whole number from 2 to {MAX_CLASSES}."
-                )
+                errors.append(f"Classes must be a whole number from 2 to {MAX_CLASSES}.")
+
+            momentum = _to_float(self.momentum_field.value if self.momentum_field else self.momentum_text)
+            lr_decay = _to_float(self.lr_decay_field.value if self.lr_decay_field else self.lr_decay_text)
+            lr_multiplier = _to_float(self.lr_mult_field.value if self.lr_mult_field else self.lr_mult_text)
+            if momentum is None or not 0 <= momentum < 1:
+                errors.append("Momentum must be a number from 0 up to (not including) 1.")
+                momentum = 0.0
+            if lr_decay is None or lr_decay <= 0:
+                errors.append("LR decay must be a number greater than 0.")
+                lr_decay = 1.0
+            if lr_multiplier is None or lr_multiplier <= 0:
+                errors.append("LR multiplier must be a number greater than 0.")
+                lr_multiplier = 1.0
+
             c_in = 1 if image_type == "grayscale" else 3
             input_shape = (c_in, h or 8, w or 8)
+
             stages_spec = []
-            conv_n = 0
-            pool_n = 0
+            conv_n = pool_n = 0
             for row in self.stages:
                 k = _parse_pair(row.get("k", ""))
                 s = _parse_pair(row.get("s", ""))
                 if row.get("kind") == "conv":
                     conv_n += 1
                     label = f"Conv stage {conv_n}"
-                    if k is None or k[0] < 1 or k[1] < 1:
-                        errors.append(
-                            f"{label}: kernel must be a positive pair such as 3x3."
-                        )
+                    if k is None or min(k) < 1:
+                        errors.append(f"{label}: kernel must be a positive pair such as 3x3.")
                         k = (3, 3)
-                    if s is None or s[0] < 1 or s[1] < 1:
-                        errors.append(
-                            f"{label}: stride must be a positive pair such as 1x1."
-                        )
+                    if s is None or min(s) < 1:
+                        errors.append(f"{label}: stride must be a positive pair such as 1x1.")
                         s = (1, 1)
                     out_c = _to_int(row.get("out_c"))
                     if out_c is None or not 1 <= out_c <= MAX_NEURONS:
-                        errors.append(
-                            f"{label}: filters must be a whole number from 1 to {MAX_NEURONS}."
-                        )
+                        errors.append(f"{label}: filters must be a whole number from 1 to {MAX_NEURONS}.")
                         out_c = 1
                     pad_mode = row.get("p", "same")
                     if pad_mode not in ("same", "valid"):
@@ -2815,47 +2160,27 @@ if TEXTUAL_AVAILABLE:
                     if lr is None or lr < 0:
                         errors.append(f"{label}: learning rate must be a number >= 0.")
                         lr = 0.0
-                    stages_spec.append(
-                        {
-                            "kind": "conv",
-                            "out_c": out_c,
-                            "k": k,
-                            "s": s,
-                            "p": pad,
-                            "af": af,
-                            "lr": lr,
-                        }
-                    )
+                    stages_spec.append({"kind": "conv", "out_c": out_c, "k": k, "s": s, "p": pad, "af": af, "lr": lr})
                 elif row.get("kind") == "pool":
                     pool_n += 1
                     label = f"Pool stage {pool_n}"
-                    if k is None or k[0] < 1 or k[1] < 1:
-                        errors.append(
-                            f"{label}: kernel must be a positive pair such as 2x2."
-                        )
+                    if k is None or min(k) < 1:
+                        errors.append(f"{label}: kernel must be a positive pair such as 2x2.")
                         k = (2, 2)
-                    if s is None or s[0] < 1 or s[1] < 1:
-                        errors.append(
-                            f"{label}: stride must be a positive pair such as 2x2."
-                        )
+                    if s is None or min(s) < 1:
+                        errors.append(f"{label}: stride must be a positive pair such as 2x2.")
                         s = (2, 2)
                     stages_spec.append({"kind": "pool", "k": k, "s": s})
                 else:
-                    errors.append(
-                        "Unknown CNN stage kind; remove the row and add a new one."
-                    )
+                    errors.append("Unknown CNN stage kind; remove the row and add a new one.")
 
             dense_layers = []
-            last = len(self.dense_layers) - 1
-            for i, row in enumerate(self.dense_layers):
-                label = (
-                    "Output dense layer" if i == last else f"Hidden dense layer {i + 1}"
-                )
+            last = len(self.dense_rows) - 1
+            for i, row in enumerate(self.dense_rows):
+                label = "Output dense layer" if i == last else f"Hidden dense layer {i + 1}"
                 neurons = _to_int(row.get("neurons"))
                 if neurons is None or not 1 <= neurons <= MAX_NEURONS:
-                    errors.append(
-                        f"{label}: neurons must be a whole number from 1 to {MAX_NEURONS}."
-                    )
+                    errors.append(f"{label}: neurons must be a whole number from 1 to {MAX_NEURONS}.")
                     neurons = 1
                 af = str(row.get("act", "GELU")).upper()
                 if af not in DENSE_ACTIVATIONS:
@@ -2870,196 +2195,286 @@ if TEXTUAL_AVAILABLE:
             if not stages_spec:
                 errors.append("Add at least one CNN stage (conv or pool).")
             if len(dense_layers) < 2:
-                errors.append(
-                    "Dense head needs at least one hidden layer and one output layer."
-                )
+                errors.append("Dense head needs at least one hidden layer and one output layer.")
             if errors:
                 return None, errors
+
+            try:
+                stages, dense, _final_shape = build_plan(input_shape, stages_spec, dense_layers, momentum, lr_decay, lr_multiplier)
+            except ValueError as exc:
+                return None, [str(exc)]
+
+            weight_count = sum(stage["w_len"] for stage in stages if stage["kind"] == "conv") + sum(
+                layer["neurons"] * (layer["in_len"] + 1) for layer in dense
+            )
             return {
                 "input_shape": tuple(input_shape),
                 "cnn_stages": stages_spec,
                 "dense_layers": dense_layers,
-            }, []
-
-        def collect(self):
-            """Read the form. Returns (params, errors)."""
-            self.sync_advanced_rows()
-            training, errors = self._read_training()
-            momentum, lr_decay, lr_multiplier = training
-            parsed, parse_errors = self._parse_layout()
-            errors.extend(parse_errors)
-            if parsed is None:
-                return None, errors or ["Fix the highlighted fields."]
-            try:
-                stages, dense, _final_shape = build_plan(
-                    parsed["input_shape"],
-                    parsed["cnn_stages"],
-                    parsed["dense_layers"],
-                    momentum,
-                    lr_decay,
-                    lr_multiplier,
-                )
-            except ValueError as exc:
-                return None, errors + [str(exc)]
-            if errors:
-                return None, errors
-            input_shape = tuple(parsed["input_shape"])
-            weights = sum(
-                stage["w_len"] for stage in stages if stage["kind"] == "conv"
-            ) + sum(layer["neurons"] * (layer["in_len"] + 1) for layer in dense)
-            return {
-                "input_shape": input_shape,
-                "cnn_stages": parsed["cnn_stages"],
-                "dense_layers": parsed["dense_layers"],
                 "stages": stages,
                 "dense": dense,
                 "momentum": momentum,
                 "lr_decay": lr_decay,
                 "lr_multiplier": lr_multiplier,
                 "loss": recommend_loss(dense),
-                "weight_count": weights,
+                "weight_count": weight_count,
                 "bytes": estimate_cnn_bytes(input_shape, stages, dense),
                 "warnings": plan_warnings(input_shape, stages, dense),
             }, []
 
-        def schedule_preview(self):
-            if self._preview_timer is not None:
-                self._preview_timer.stop()
-            self._preview_timer = self.set_timer(0.15, self.update_preview)
+        def _schedule_preview(self):
+            try:
+                if self._preview_task and not self._preview_task.done():
+                    self._preview_task.cancel()
+                self._preview_task = asyncio.create_task(self._delayed_preview())
+            except RuntimeError:
+                self._update_preview()
 
-        def update_preview(self):
+        async def _delayed_preview(self):
+            try:
+                await asyncio.sleep(0.15)
+                self._update_preview()
+            except asyncio.CancelledError:
+                pass
+
+        def _update_preview(self):
+            if self.status_text is None:
+                return
             params, errors = self.collect()
-            network = self.query_one("#network", Static)
-            hview = self.query_one("#hview", Static)
-            cview = self.query_one("#cview", Static)
-            status = Text()
-
             if errors:
-                for message in errors[:6]:
-                    status.append("✖ ", style="bold red")
-                    status.append(message + "\n")
+                lines = [f"✖ {msg}" for msg in errors[:6]]
                 if len(errors) > 6:
-                    status.append(f"{len(errors) - 6} more problems\n", style="dim")
-                hint = Text(
-                    "Fix the highlighted fields to see the preview.",
-                    style="dim italic",
-                )
-                network.update(hint)
-                hview.update(hint)
-                cview.update(hint)
-            else:
-                c_in, h_in, w_in = params["input_shape"]
-                n_conv = sum(1 for s in params["stages"] if s["kind"] == "conv")
-                n_pool = sum(1 for s in params["stages"] if s["kind"] == "pool")
-                status.append("✔ ", style="bold green")
-                status.append(
-                    "Ready: Ctrl+G generate, Ctrl+O open, Ctrl+S save, Ctrl+Q quit\n"
-                )
-                status.append(f"Loss: {params['loss']} (from output activation)\n")
-                status.append(
-                    f"Input {c_in}x{h_in}x{w_in} · {n_conv} conv, {n_pool} pool, "
-                    f"{len(params['dense'])} dense layers\n"
-                )
-                status.append(
-                    f"{params['weight_count']:,} weights · about "
-                    f"{params['bytes'] / 1024:,.1f} KiB static float data\n"
-                )
-                for warning in params["warnings"]:
-                    status.append("⚠ ", style="bold yellow")
-                    status.append(warning + "\n")
+                    lines.append(f"... and {len(errors) - 6} more problems")
+                self.status_text.value = "\n".join(lines)
+                self.status_text.color = ft.Colors.RED_400
+                hint = ft.Text("Fix the highlighted fields to see the preview.", italic=True, color=ft.Colors.GREY_500)
+                self.network_view.content = hint
+                msg = "Fix the highlighted fields to see the preview."
+                self.h_view.spans = []
+                self.h_view.value = msg
+                self.c_view.spans = []
+                self.c_view.value = msg
+                self._safe_update()
+                return
 
-                network.update(
-                    render_cnn_network(
-                        params["input_shape"], params["stages"], params["dense"]
-                    )
-                )
+            c_in, h_in, w_in = params["input_shape"]
+            n_conv = sum(1 for s in params["stages"] if s["kind"] == "conv")
+            n_pool = sum(1 for s in params["stages"] if s["kind"] == "pool")
+            lines = [
+                "✔ Ready: use Generate, Open, or Save buttons below.",
+                f"Loss: {params['loss']} (from output activation)",
+                f"Input {c_in}x{h_in}x{w_in} · {n_conv} conv, {n_pool} pool, {len(params['dense'])} dense layers",
+                f"{params['weight_count']:,} weights · about {params['bytes'] / 1024:,.1f} KiB static float data",
+            ]
+            for warning in params["warnings"]:
+                lines.append(f"⚠ {warning}")
+            self.status_text.value = "\n".join(lines)
+            self.status_text.color = ft.Colors.GREEN_400
+
+            self.network_view.content = render_cnn_network_flet(params["input_shape"], params["stages"], params["dense"])
+            header, source = render_files(
+                params["input_shape"], params["stages"], params["dense"], params["loss"],
+                params["lr_decay"], params["lr_multiplier"],
+            )
+            h_text = clang_format_text(header, CNN_HEADER_NAME)
+            c_text = clang_format_text(source, CNN_SOURCE_NAME)
+            self.h_view.value = None
+            self.h_view.spans = highlight_c_code(h_text)
+            self.c_view.value = None
+            self.c_view.spans = highlight_c_code(c_text)
+            self._safe_update()
+
+        # ---- dialogs / file actions ----
+
+        def _safe_update(self):
+            try:
+                self.page.update()
+            except Exception:  # noqa: BLE001, S110
+                pass
+
+        def _close_dialog(self, _e=None):
+            try:
+                self.page.pop_dialog()
+            except Exception:  # noqa: BLE001, S110
+                pass
+
+        def _show_message(self, title, message):
+            dialog = ft.AlertDialog(
+                modal=True,
+                title=ft.Text(title),
+                content=ft.Text(message, selectable=True),
+                actions=[ft.TextButton("OK", on_click=self._close_dialog)],
+            )
+            self.page.show_dialog(dialog)
+
+        def _show_result_dialog(self, lines):
+            content = ft.Column([ft.Text(line, selectable=True, size=13, font_family=MONO) for line in lines], scroll=ft.ScrollMode.AUTO, height=420, spacing=2)
+            dialog = ft.AlertDialog(modal=True, title=ft.Text("Files generated"), content=ft.Container(content=content, width=760), actions=[ft.TextButton("OK", on_click=self._close_dialog)])
+            self.page.show_dialog(dialog)
+
+        def _confirm_overwrite(self, existing, callback):
+            def on_overwrite(_e):
+                self._close_dialog()
+                callback(True)
+            def on_cancel(_e):
+                self._close_dialog()
+                callback(False)
+            dialog = ft.AlertDialog(
+                modal=True,
+                title=ft.Text("Overwrite existing files?"),
+                content=ft.Text(f"{', '.join(existing)} already exist in the output directory."),
+                actions=[ft.TextButton("Cancel", on_click=on_cancel), ft.FilledButton("Overwrite", on_click=on_overwrite)],
+            )
+            self.page.show_dialog(dialog)
+
+        def _picker_start_dir(self):
+            if self.layout_path:
+                return os.path.dirname(self.layout_path)
+            if self.save_default:
+                return os.path.dirname(self.save_default)
+            raw = self.output_dir_field.value.strip() if self.output_dir_field else "."
+            outdir = os.path.abspath(os.path.expanduser(raw or "."))
+            return outdir if os.path.isdir(outdir) else os.getcwd()
+
+        def _suggest_save_name(self):
+            if self.layout_path:
+                return os.path.basename(self.layout_path)
+            return DEFAULT_LAYOUT_FILE
+
+        async def _on_browse(self, e):
+            path = await self.file_picker.get_directory_path(dialog_title="Choose output directory", initial_directory=self._picker_start_dir())
+            if path:
+                self.output_dir_field.value = path
+                self.outdir_text = path
+                self._safe_update()
+
+        async def _on_open_layout(self, e):
+            files = await self.file_picker.pick_files(
+                dialog_title="Open layout (JSON file)",
+                initial_directory=self._picker_start_dir(),
+                file_type=ft.FilePickerFileType.CUSTOM,
+                allowed_extensions=["json"],
+                allow_multiple=False,
+            )
+            if not files:
+                return
+            await self._load_chosen(files[0].path)
+
+        async def _load_chosen(self, path):
+            try:
+                data = load_layout_file(path)
+                check_ui_limits(data)
+            except ValueError as exc:
+                self._show_message("Could not open layout", str(exc))
+                return
+            self.load_layout(data)
+            self.layout_path = path
+            self._safe_update()
+
+        def load_layout(self, data):
+            self._adopt(data)
+            self.image_type_dd.value = self.image_type
+            self.image_h_field.value = self.image_h
+            self.image_w_field.value = self.image_w
+            self.classes_field.value = self.classes_text
+            self.momentum_field.value = self.momentum_text
+            self.lr_decay_field.value = self.lr_decay_text
+            self.lr_mult_field.value = self.lr_mult_text
+            self._rebuild_stage_rows()
+            self._rebuild_dense_rows()
+            self._schedule_preview()
+
+        async def _on_save_layout(self, e):
+            params, errors = self.collect()
+            if errors:
+                self._show_message("Cannot save", "\n".join(errors[:10]))
+                return
+            path = await self.file_picker.save_file(
+                dialog_title="Save layout (JSON file)",
+                file_name=self._suggest_save_name(),
+                initial_directory=self._picker_start_dir(),
+                file_type=ft.FilePickerFileType.CUSTOM,
+                allowed_extensions=["json"],
+            )
+            if not path:
+                return
+            if not path.lower().endswith(".json"):
+                path += ".json"
+            if os.path.exists(path) and path != self.layout_path:
+                self._confirm_overwrite([os.path.basename(path)], lambda ok: ok and self._write_layout(params, path))
+            else:
+                self._write_layout(params, path)
+
+        def _write_layout(self, params, path):
+            data = layout_to_dict(
+                params["input_shape"], params["cnn_stages"], params["dense_layers"],
+                params["momentum"], params["lr_decay"], params["lr_multiplier"],
+            )
+            try:
+                os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+                save_layout_file(path, data)
+            except OSError as exc:
+                self._show_message("Could not save layout", str(exc))
+                return
+            self.layout_path = path
+            self._show_message("Layout saved", f"Saved to:\n{path}")
+
+        def _on_generate(self, e):
+            params, errors = self.collect()
+            if errors:
+                self._show_message("Fix the highlighted fields", "\n".join(errors[:10]))
+                return
+            outdir = (self.output_dir_field.value.strip() if self.output_dir_field else ".") or "."
+            existing = [name for name in (CNN_HEADER_NAME, CNN_SOURCE_NAME) if os.path.exists(os.path.join(outdir, name))]
+            if existing and not self.overwrite_default:
+                self._confirm_overwrite(existing, lambda ok: ok and self._finish_generate(params, outdir, overwrite=True))
+            else:
+                self._finish_generate(params, outdir, overwrite=bool(existing))
+
+        def _finish_generate(self, params, outdir, overwrite=False):
+            try:
+                os.makedirs(outdir, exist_ok=True)
                 header, source = render_files(
-                    params["input_shape"],
-                    params["stages"],
-                    params["dense"],
-                    params["loss"],
-                    params["lr_decay"],
-                    params["lr_multiplier"],
+                    params["input_shape"], params["stages"], params["dense"], params["loss"],
+                    params["lr_decay"], params["lr_multiplier"],
                 )
-                header_preview = clang_format_text(header, CNN_HEADER_NAME)
-                source_preview = clang_format_text(source, CNN_SOURCE_NAME)
-                dark = getattr(getattr(self, "current_theme", None), "dark", True)
-                theme = "monokai" if dark else "default"
-                background = self.get_css_variables().get("background", "#121212")
-                hview.update(
-                    Syntax(
-                        header_preview,
-                        "c",
-                        theme=theme,
-                        line_numbers=True,
-                        background_color=background,
-                    )
-                )
-                cview.update(
-                    Syntax(
-                        source_preview,
-                        "c",
-                        theme=theme,
-                        line_numbers=True,
-                        background_color=background,
-                    )
-                )
+                messages = write_outputs(outdir, header, source, overwrite=overwrite)
+            except OSError as exc:
+                self._show_message("Could not write files", str(exc))
+                return
+            absdir = os.path.abspath(outdir)
+            report = [f"Written to {absdir}", ""] + messages + ["", "Next steps (C):"] + NEXT_STEPS_C
+            self._show_result_dialog(report)
+            print("CNN Layout Generator (.h/.c)")
+            print(f"Output directory: {absdir}")
+            for m in messages:
+                print(m)
+            print("\nNext steps (C):")
+            for line in NEXT_STEPS_C:
+                print(line)
 
-            if self.has_clang_format:
-                status.append(
-                    "clang-format found: files are formatted when written.", style="dim"
-                )
-            else:
-                status.append(
-                    "clang-format not found: files are written unformatted.",
-                    style="dim",
-                )
-            self.query_one("#status", Static).update(status)
+    def run_flet(args, loaded=None):
+        def main(page: ft.Page):
+            app = CnnLayoutFletApp(page, args, loaded)
+            app.build()
+        ft.run(main)
 
 
-# -----------------------------------------------------------------------------
+# ------------------------------------------------------------------------------
 # Entrypoints
-# -----------------------------------------------------------------------------
+# ------------------------------------------------------------------------------
 
 
-def run_tui(args, loaded=None):
-    app = CnnLayoutApp(
-        momentum=args.momentum if args.momentum is not None else 0.0,
-        lr_decay=args.lr_decay if args.lr_decay is not None else 1.0,
-        lr_multiplier=(args.lr_multiplier if args.lr_multiplier is not None else 1.0),
-        output_dir=args.output_dir,
-        overwrite=args.overwrite,
-        initial=loaded,
-        layout_path=args.load,
-        save_default=args.save,
-    )
-    app.run()
-    if app.last_messages:
-        print("CNN Layout Generator (.h/.c)")
-        print(f"Output directory: {app.last_outdir}")
-        for message in app.last_messages:
-            print(message)
-        print("\nNext steps (C):")
-        for line in NEXT_STEPS_C:
-            print(line)
-    if app.exit_message:
-        print(app.exit_message)
-
-
-def tui_available(fallback="the shapes preset"):
-    """True when the interactive UI can run; otherwise explain the fallback."""
-    if not (sys.stdin.isatty() and sys.stdout.isatty()):
-        return False
-    if not TEXTUAL_AVAILABLE:
-        print(
-            "Tip: 'pip install -r requirements.txt' enables the interactive UI. "
-            f"Using {fallback}.\n"
-        )
+def flet_available(fallback="the shapes preset"):
+    """Report Flet availability and print a fallback hint."""
+    if not FLET_AVAILABLE:
+        print(f"Tip: 'pip install flet' enables the Flet UI. Using {fallback}.\n")
         return False
     return True
 
 
 def _positive_float(text):
+    """Parse a positive finite float for argparse."""
     try:
         value = float(text)
     except ValueError as exc:
@@ -3070,6 +2485,7 @@ def _positive_float(text):
 
 
 def _momentum_value(text):
+    """Parse a momentum value in [0, 1) for argparse."""
     try:
         value = float(text)
     except ValueError as exc:
@@ -3085,7 +2501,7 @@ def main():
     parser = argparse.ArgumentParser(
         description=(
             "Generate cnn_layout.h/.c (beginner-friendly). Without a mode flag, opens "
-            "an interactive terminal UI (needs Textual) or falls back to the shapes preset."
+            "an interactive Flet UI (needs Flet) or falls back to the shapes preset."
         )
     )
     parser.add_argument(
@@ -3099,7 +2515,7 @@ def main():
         "--wizard",
         dest="cli",
         action="store_true",
-        help="Use the easy text setup wizard instead of the terminal UI",
+        help="Use the easy text setup wizard instead of the Flet UI",
     )
     parser.add_argument(
         "--manual",
@@ -3173,7 +2589,7 @@ def main():
         if args.lr_multiplier is not None:
             loaded["lr_multiplier"] = args.lr_multiplier
 
-    if (modes == 0 or loaded) and tui_available(
+    if (modes == 0 or loaded) and flet_available(
         "the layout file" if loaded else "the shapes preset"
     ):
         if loaded:
@@ -3181,7 +2597,7 @@ def main():
                 check_ui_limits(loaded)
             except ValueError as exc:
                 parser.error(f"{args.load}: {exc}")
-        run_tui(args, loaded)
+        run_flet(args, loaded)
         return
 
     print("CNN Layout Generator (.h/.c)")
