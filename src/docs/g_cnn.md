@@ -1,4 +1,4 @@
-# `g_cnn` — CNN runner (conv/pool + dense head)
+# `g_cnn` — CNN network (conv/pool + dense head)
 
 ## What it is
 `g_cnn_t` is a helper object that runs a simple CNN pipeline.

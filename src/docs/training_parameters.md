@@ -21,13 +21,13 @@ This guide is about the first kind.
 | `momentum` | Memory of the last step | How much of the previous weight change is kept. This can help learning move more smoothly. | Must be from `0` up to less than `1`. `0` means no momentum (plain SGD). Common values are `0.0` to `0.9`. |
 | `velocity` | Stored previous change | A buffer that stores the previous update used by momentum. | Only needed when `momentum > 0`. It must have the same size as `w` (weights). |
 | `mse` (gradient signal) | Size of recent error signal | An internal number used to adjust `lr`. In this code, it is **not** the training loss value. | You usually do not set this yourself. |
-| `loss_type` | How mistakes are measured | Chooses the error formula used by `Step_Errors` in dense networks (`g_mlp`). | Use `LOSS_MSE` for normal number prediction. Use `LOSS_CROSS_ENTROPY` with a `SOFTMAX` output for class choice problems. |
+| `loss_type` | How mistakes are measured | Chooses the error formula used by `Step_Errors` in MLP networks (`g_mlp`). | Use `LOSS_MSE` for normal number prediction. Use `LOSS_CROSS_ENTROPY` with a `SOFTMAX` output for class choice problems. |
 | `bias` (init input) | Starting bias value | The bias value given when weights are initialized. | `0.0` is a common start. |
 | `seed` (init input) | Random start number | Makes random starting weights repeatable. Same seed + same setup = same starting weights. | Use a fixed seed when you want repeatable tests/debugging. |
 
 ## Where you see them
 
-- **`g_mlp` / `g_page` (dense networks):** `lr`, `lr_base`, `momentum`, `velocity`, `mse`, `loss_type`, `lr_decay`, `lr_multiplier`, `samples_trained`.
+- **`g_mlp` / `g_page` (MLP networks):** `lr`, `lr_base`, `momentum`, `velocity`, `mse`, `loss_type`, `lr_decay`, `lr_multiplier`, `samples_trained`.
 - **`g_conv` (convolution layer):** `lr`, `lr_base`, `lr_decay`, `lr_multiplier`, `momentum`, `velocity`, `mse`.
 - **`g_cnn` / training flow:** runs the steps in order; it uses the layer/network settings above.
 - **Weight init functions:** `Init_Weights(..., bias)` and `Init_Weights_Seeded(..., bias, seed)`.

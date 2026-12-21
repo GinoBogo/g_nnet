@@ -53,6 +53,10 @@ If you are new to neural networks, here are the basic ideas:
   **learning rate** controls how big each nudge is.
 - **Gradient** — A signal that says how much a weight contributed to the
   error. Backpropagation uses gradients to decide which way to nudge weights.
+- **Inference** — Running a trained network on new inputs to get a prediction,
+  without changing the weights. For dense models this is a forward pass
+  (`Step_Forward`) from input to output; for CNNs it is the same, with
+  convolution, pooling, and the dense head applied in order.
 
 ## Core building blocks
 
@@ -77,10 +81,10 @@ Pooling layers make feature maps smaller. In **max pooling**, each small
 window is replaced by its strongest value. This cuts work and memory while
 keeping the most important information. Pooling has no weights to learn.
 
-### CNN runner
+### CNN network
 
 A convolutional neural network (CNN) stacks convolution and pooling layers,
-then passes the result to a dense network for the final answer. This is the
+then passes the result to an MLP network for the final answer. This is the
 usual layout for image recognition and similar tasks.
 
 ### Training
@@ -185,7 +189,7 @@ Softmax cannot be used there.
 
 ## Measuring error
 
-The dense network supports two loss functions:
+The MLP network supports two loss functions:
 
 - **Mean squared error (MSE)** — The average squared difference between the
   guess and the correct answer. The default; suits regression.
@@ -201,16 +205,16 @@ debugging, and comparing experiments.
 
 ## Modules
 
-| File | Purpose |
-|------|---------|
-| `g_page.*` | Shared data containers: vectors, matrices, tensors, and layer pages. |
-| `g_random.*` | Seeded pseudo-random generator used to initialize weights. |
-| `g_neuron.*` | One neuron: pre-activation, activation, and derivatives. |
-| `g_layer.*` | A layer of neurons bound to one page. |
-| `g_mlp.*` | A dense network made of chained layers. |
-| `g_conv.*` | 2-D convolution layer with training support. |
-| `g_pool.*` | 2-D max-pooling layer. |
-| `g_cnn.*` | CNN runner: convolution/pooling stages plus a dense head. |
+| File | Purpose | Used by |
+|------|---------|---------|
+| `g_mlp.*` | An MLP network made of chained layers. | `g_cnn.*` |
+| `g_cnn.*` | CNN network: convolution/pooling stages plus a dense head. | — |
+| `g_conv.*` | 2-D convolution layer with training support. | `g_cnn.*` |
+| `g_pool.*` | 2-D max-pooling layer. | `g_cnn.*` |
+| `g_layer.*` | A layer of neurons bound to one page. | `g_mlp.*` |
+| `g_neuron.*` | One neuron: pre-activation, activation, and derivatives. | `g_layer.*` |
+| `g_page.*` | Shared data containers: vectors, matrices, tensors, and layer pages. | `g_neuron.*`, `g_layer.*`, `g_conv.*`, `g_pool.*` |
+| `g_random.*` | Seeded pseudo-random generator used to initialize weights. | `g_mlp.*`, `g_layer.*`, `g_conv.*` |
 
 Each module has a `.h` header describing its public API and a `.c` file with
 the implementation.
@@ -219,7 +223,7 @@ the implementation.
 
 Internal header-level include dependencies (`A --> B` means `A` includes `B`).
 
-### `g_mlp` (dense network)
+### `g_mlp` (MLP network)
 
 ```mermaid
 graph TD
@@ -230,7 +234,7 @@ graph TD
     g_page --> g_act_func
 ```
 
-### `g_cnn` (CNN runner)
+### `g_cnn` (CNN network)
 
 ```mermaid
 graph TD
@@ -252,25 +256,25 @@ graph TD
 
 Key parameters that define network LAYOUT and LEARNING (green = common, orange = CNN-only).
 
-#### `g_mlp` (dense network)
+#### `g_mlp` (MLP network)
 
 ```mermaid
 graph TB
     classDef common fill:#d9f2d9,stroke:#2d7a2d,color:#1a1a1a;
-    MLP["g_mlp<br/>(dense network)"]:::common
+    MLP["g_mlp<br/>(MLP network)"]:::common
     SIZE["[ LAYOUT ]<br/>network: layers = pages.len<br/>layer: inputs, neurons<br/>neuron: weights + bias"]:::common
     LEARN["[ LEARNING ]<br/>network: loss_type, lr_decay, lr_multiplier<br/>layer: af_type, momentum, lr_base, lr_decay"]:::common
     MLP --> SIZE
     MLP --> LEARN
 ```
 
-#### `g_cnn` (CNN runner)
+#### `g_cnn` (CNN network)
 
 ```mermaid
 graph TB
     classDef common fill:#d9f2d9,stroke:#2d7a2d,color:#1a1a1a;
     classDef cnnOnly fill:#ffe8cc,stroke:#cc7a00,color:#1a1a1a;
-    CNN["g_cnn<br/>(CNN runner)"]:::cnnOnly
+    CNN["g_cnn<br/>(CNN network)"]:::cnnOnly
     CSIZE["[ LAYOUT ]<br/>network: stages_len<br/>conv: in/out ch, H×W, kernel, stride, pad<br/>pool: ch, H×W, kernel, stride"]:::cnnOnly
     CLEARN["[ LEARNING ]<br/>conv: af_type, momentum, lr_base, lr_decay<br/>pool: none"]:::cnnOnly
     DHEAD["g_mlp<br/>(dense head)"]:::common
@@ -287,12 +291,12 @@ graph TB
 
 Simple, beginner-friendly docs for each module:
 
-- [`g_neuron`](docs/g_neuron.md) — one neuron (smallest calculation unit)
-- [`g_layer`](docs/g_layer.md) — a group of neurons (one layer)
-- [`g_mlp`](docs/g_mlp.md) — a dense network made of chained layers
+- [`g_mlp`](docs/g_mlp.md) — MLP network made of chained layers
+- [`g_cnn`](docs/g_cnn.md) — CNN network (conv/pool stages + dense head)
 - [`g_conv`](docs/g_conv.md) — 2D convolution layer (kernels/filters)
 - [`g_pool`](docs/g_pool.md) — 2D max-pooling layer
-- [`g_cnn`](docs/g_cnn.md) — CNN runner (conv/pool stages + dense head)
+- [`g_layer`](docs/g_layer.md) — group of neurons (one layer)
+- [`g_neuron`](docs/g_neuron.md) — one neuron (smallest calculation unit)
 - [`g_page`](docs/g_page.md) — shared data containers and settings
 - [`g_random`](docs/g_random.md) — random number helper (seeding/reproducibility)
 

@@ -1,6 +1,6 @@
 /**
  * @file g_cnn.c
- * @brief Implementation of the hybrid CNN runner declared in g_cnn.h.
+ * @brief Implementation of the hybrid CNN network declared in g_cnn.h.
  *
  * @date December, 2026
  *
@@ -153,7 +153,7 @@ static bool _dense_input_grad(const g_page_t *page, float *out) {
 }
 
 /**
- * @brief Check whether a CNN runner is at a sample boundary.
+ * @brief Check whether a CNN network is at a sample boundary.
  *
  * @param[in] self  Runner to test; may be NULL.
  * @return true if the runner, dense head and every stage are safe and all
@@ -199,7 +199,7 @@ static bool _cnn_update_safe(const g_cnn_t *self) {
 }
 
 /**
- * @brief Return the total number of weights in a CNN runner.
+ * @brief Return the total number of weights in a CNN network.
  *
  * Counts convolution-stage @c w and @c b lengths (pool stages contribute 0)
  * plus all dense-head layer weights.
@@ -519,7 +519,7 @@ static void Init_Weights(struct g_cnn_t *self, float bias) {
  * dense head layers in order (row-major, bias in the last column). Pool stages
  * contribute no values. Allowed mid-sample; requires a safe runner.
  *
- * @param[in]  self   Safe CNN runner.
+ * @param[in]  self   Safe CNN network.
  * @param[out] dst    Destination buffer; must be non-NULL.
  * @param[in]  count  Destination length in floats; must equal the total
  *                    weight count.
@@ -572,7 +572,7 @@ static bool Get_Weights(const g_cnn_t *self, float *dst, int count) {
  * convolution stages and dense head. On success clears dense head layer
  * momentum velocity buffers. On failure no weights are modified.
  *
- * @param[in,out] self   CNN runner to update.
+ * @param[in,out] self   CNN network to update.
  * @param[in]     src    Source weights (same layout as Get_Weights).
  * @param[in]     count  Source length in floats; must equal the total weight
  *                       count.
@@ -780,7 +780,7 @@ static void Step_Backward(struct g_cnn_t *self) {
 /**
  * @brief Validate forward and backward buffer chaining for a stage stack.
  *
- * @param[in] self        CNN runner (dense head's Check validates the pages).
+ * @param[in] self        CNN network (dense head's Check validates the pages).
  * @param[in] stages      Stage array.
  * @param[in] stages_len  Number of stages.
  * @param[in] pages       Dense head pages.
@@ -826,9 +826,9 @@ static bool Check(const struct g_cnn_t *self, g_cnn_stage_t *stages, int stages_
 }
 
 /**
- * @brief Bind a CNN runner object's function pointers and reset its state.
+ * @brief Bind a CNN network object's function pointers and reset its state.
  *
- * @param[in,out] self  CNN runner object to link. NULL is tolerated (no-op).
+ * @param[in,out] self  CNN network object to link. NULL is tolerated (no-op).
  */
 void g_cnn_vtable(g_cnn_t *self) {
     if (self != NULL) {
