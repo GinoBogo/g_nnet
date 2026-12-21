@@ -42,21 +42,20 @@ adapt without a human operator on site.
 
 If you are new to neural networks, here are the basic ideas:
 
-- **Neuron** — A tiny math unit. It takes numbers in, multiplies each by a
-  learned **weight**, adds a **bias**, and sends the result through an
-  **activation function**.
-- **Layer** — A group of neurons that all look at the same input.
-- **Network** — A chain of layers. The output of one layer becomes the input
-  of the next.
-- **Training** — The network makes a guess, compares it with the correct
-  answer, and nudges its weights so the next guess is a little better. The
-  **learning rate** controls how big each nudge is.
-- **Gradient** — A signal that says how much a weight contributed to the
-  error. Backpropagation uses gradients to decide which way to nudge weights.
-- **Inference** — Running a trained network on new inputs to get a prediction,
-  without changing the weights. For dense models this is a forward pass
-  (`Step_Forward`) from input to output; for CNNs it is the same, with
-  convolution, pooling, and the dense head applied in order.
+- **Neuron** — The smallest unit in a network. A neuron takes a number
+  in, multiplies it by its own weight, adds its own bias, and then
+  passes the result through an activation function to get its output.
+- **Layer** — A group of neurons that all use the same input. They
+  share that input and work together as one step of the network.
+- **Network** — A chain of layers. The output of one layer becomes
+  the input of the next layer.
+- **Training** — A loop. The network makes a guess, compares it with
+  the correct answer, and adjusts the weights so the next guess is a
+  little better.
+- **Gradient** — A signal that says how much each weight contributed
+  to the error. It helps training decide how to change the weights.
+- **Inference** — Running a trained network on new input to get a
+  prediction, without changing the weights.
 
 ## Core building blocks
 
@@ -213,7 +212,8 @@ debugging, and comparing experiments.
 | `g_pool.*` | 2-D max-pooling layer. | `g_cnn.*` |
 | `g_layer.*` | A layer of neurons bound to one page. | `g_mlp.*` |
 | `g_neuron.*` | One neuron: pre-activation, activation, and derivatives. | `g_layer.*` |
-| `g_page.*` | Shared data containers: vectors, matrices, tensors, and layer pages. | `g_neuron.*`, `g_layer.*`, `g_conv.*`, `g_pool.*` |
+| `g_page.*` | Per-layer pages and page-level data: activation types and settings. | `g_neuron.*`, `g_layer.*`, `g_conv.*`, `g_pool.*` |
+| `g_container.*` | Plain float data container views (vectors, matrices, tensors) and indexing helpers. | `g_conv.*`, `g_pool.*`, `g_page.*` |
 | `g_random.*` | Seeded pseudo-random generator used to initialize weights. | `g_mlp.*`, `g_layer.*`, `g_conv.*` |
 
 Each module has a `.h` header describing its public API and a `.c` file with
@@ -297,7 +297,8 @@ Simple, beginner-friendly docs for each module:
 - [`g_pool`](docs/g_pool.md) — 2D max-pooling layer
 - [`g_layer`](docs/g_layer.md) — group of neurons (one layer)
 - [`g_neuron`](docs/g_neuron.md) — one neuron (smallest calculation unit)
-- [`g_page`](docs/g_page.md) — shared data containers and settings
+- [`g_page`](docs/g_page.md) — per-layer pages and settings
+- [`g_container`](docs/g_container.md) — float data container views and indexing helpers
 - [`g_random`](docs/g_random.md) — random number helper (seeding/reproducibility)
 
 ## Training parameters
