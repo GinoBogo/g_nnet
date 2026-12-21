@@ -170,8 +170,8 @@ def main():
     )
     parser.add_argument(
         "--outputs-file",
-        default="cnn_output.set1",
-        help="Training outputs filename (default: cnn_output.set1)",
+        default="cnn_outputs.set1",
+        help="Training outputs filename (default: cnn_outputs.set1)",
     )
     parser.add_argument(
         "--test-dataset-file",
@@ -180,8 +180,8 @@ def main():
     )
     parser.add_argument(
         "--test-outputs-file",
-        default="cnn_output.set2",
-        help="Validation outputs filename (default: cnn_output.set2)",
+        default="cnn_outputs.set2",
+        help="Validation outputs filename (default: cnn_outputs.set2)",
     )
     parser.add_argument("--seed", type=int, help="Random seed (default: current time)")
     args = parser.parse_args()
