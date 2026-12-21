@@ -14,7 +14,6 @@
 #include <stdbool.h> // bool
 
 #include "g_page.h" // g_page_t
-#include "g_act_func.h" // g_act_func_resolve, g_act_func_apply
 
 // -----------------------------------------------------------------------------
 // SECTION: public types

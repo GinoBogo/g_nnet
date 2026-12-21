@@ -4,8 +4,7 @@
 // Regression tests for the src/ fixes
 //
 // Build & run:
-//   clang -std=c11 -Wall -Wextra -fsanitize=address,undefined -I src \
-//       src/*.c tests/test_g_mlp.c -lm -o /tmp/opencode/test_g_mlp
+//   clang -std=c11 -Wall -Wextra -fsanitize=address,undefined -I src all-sources tests/test_g_mlp.c -lm -o /tmp/opencode/test_g_mlp
 //   /tmp/opencode/test_g_mlp
 // -----------------------------------------------------------------------------
 

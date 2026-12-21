@@ -789,7 +789,7 @@ static void Step_Backward(struct g_cnn_t *self) {
 static bool Check(const struct g_cnn_t *self, g_cnn_stage_t *stages, int stages_len, g_pages_t *pages) {
     bool rvalue = (stages != NULL) && (stages_len > 0) && self->dense.Check(&self->dense, pages);
 
-    _stage_ref_t prev;
+    _stage_ref_t prev = {NULL, NULL, NULL, NULL};
     bool         have_prev = false;
 
     for (int k = 0; rvalue && (k < stages_len); ++k) {
