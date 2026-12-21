@@ -14,13 +14,14 @@ option(G_MLP_TEST_SANITIZERS "Build test_g_mlp with ASan/UBSan" ON)
 
 add_executable(
     "test_g_mlp"
-    "test_g_mlp.c"
-    "../src/g_page.c"
     "../src/g_act_func.c"
-    "../src/g_neuron.c"
+    "../src/g_container.c"
     "../src/g_layer.c"
     "../src/g_mlp.c"
+    "../src/g_neuron.c"
+    "../src/g_page.c"
     "../src/g_random.c"
+    "test_g_mlp.c"
 )
 
 target_link_libraries("test_g_mlp" PRIVATE m)
@@ -34,16 +35,17 @@ add_test(NAME test_g_mlp COMMAND test_g_mlp)
 
 add_executable(
     "test_g_cnn"
-    "test_g_cnn.c"
-    "../src/g_page.c"
     "../src/g_act_func.c"
-    "../src/g_neuron.c"
+    "../src/g_cnn.c"
+    "../src/g_container.c"
+    "../src/g_conv.c"
     "../src/g_layer.c"
     "../src/g_mlp.c"
-    "../src/g_random.c"
-    "../src/g_conv.c"
+    "../src/g_neuron.c"
+    "../src/g_page.c"
     "../src/g_pool.c"
-    "../src/g_cnn.c"
+    "../src/g_random.c"
+    "test_g_cnn.c"
 )
 
 target_link_libraries("test_g_cnn" PRIVATE m)
@@ -63,16 +65,17 @@ add_test(NAME test_g_cnn COMMAND test_g_cnn)
 
 add_executable(
     no_alloc_check
-    "no_alloc_check.c"
-    "../src/g_page.c"
     "../src/g_act_func.c"
-    "../src/g_neuron.c"
+    "../src/g_cnn.c"
+    "../src/g_container.c"
+    "../src/g_conv.c"
     "../src/g_layer.c"
     "../src/g_mlp.c"
-    "../src/g_random.c"
-    "../src/g_conv.c"
+    "../src/g_neuron.c"
+    "../src/g_page.c"
     "../src/g_pool.c"
-    "../src/g_cnn.c"
+    "../src/g_random.c"
+    "no_alloc_check.c"
 )
 
 target_link_libraries(no_alloc_check PRIVATE m)

@@ -20,14 +20,15 @@ include_directories(
 
 add_executable(
     "g_mlp_iris"
-    "../data_reader.c"
-    "../data_writer.c"
-    "../../src/g_page.c"
     "../../src/g_act_func.c"
-    "../../src/g_neuron.c"
+    "../../src/g_container.c"
     "../../src/g_layer.c"
     "../../src/g_mlp.c"
+    "../../src/g_neuron.c"
+    "../../src/g_page.c"
     "../../src/g_random.c"
+    "../data_reader.c"
+    "../data_writer.c"
     "mlp_layout.c"
     "main.c"
 )

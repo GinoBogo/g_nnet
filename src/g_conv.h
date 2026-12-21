@@ -12,7 +12,8 @@
 
 #include <stdbool.h> // bool
 
-#include "g_page.h" // f_tensor_t, f_vector_t, g_act_func_type_t
+#include "g_act_func.h"  // g_act_func_type_t, g_act_func_call_t, g_act_func_args_t
+#include "g_container.h" // f_tensor_t, f_vector_t
 
 /**
  * @par Contract

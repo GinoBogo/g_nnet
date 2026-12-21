@@ -12,7 +12,7 @@
 
 #include <stdbool.h> // bool
 
-#include "g_page.h" // f_tensor_t
+#include "g_container.h" // f_tensor_t
 
 /**
  * @par Contract

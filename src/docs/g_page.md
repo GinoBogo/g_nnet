@@ -1,32 +1,30 @@
-# `g_page` — shared data types and page setup
+# `g_page` — page setup
 
 ## What it is
-`g_page.h` defines the basic data types used by the library.
+`g_page.h` defines the per-layer page types and the loss type used by the
+library.
 
-It is not a neuron, layer, or network. It provides simple containers and settings.
+It is not a neuron, layer, or network. It provides simple page-level data and
+settings.
 
-The main type is `g_page_t`: it holds buffers and settings for one layer (inputs, weights, outputs, gradients, learning values, activation info).
+The main type is `g_page_t`: it holds buffers (the `f_*` container views from
+`g_container.h`) and settings for one layer (inputs, weights, outputs,
+gradients, learning values, activation info).
+
+The float vector/matrix/tensor container types and their indexing helpers
+live in `g_container.h`.
 
 ## What it is for
 Use `g_page` types to:
-- store float arrays (`f_vector_t`) and matrices (`f_matrix_t`)
-- store CNN feature maps (`f_tensor_t`, CHW layout)
-- describe one layer's working memory (`g_page_t`)
-- choose activation and loss types (`g_act_func_type_t`, `g_loss_type_t`)
+- describe one layer's working memory (`g_page_t`).
+- choose activation and loss types (`g_act_func_type_t`, `g_loss_type_t`).
 
 ## Main types
-- `f_vector_t`: float array view (`ptr`, `len`).
-- `f_matrix_t`: row-major matrix view (`ptr`, `row`, `col`).
-- `f_tensor_t`: CHW tensor view (`ptr`, `c`, `h`, `w`).
 - `g_act_func_args_t`: activation arguments (for example alpha/scratch values).
 - `g_page_t`: one layer page (buffers + training state + activation).
 - `g_pages_t`: array of pages.
 
 ## Helpful functions
-- `f_matrix_row(...)`: pointer to a matrix row.
-- `f_matrix_at(...)`: pointer to one matrix element.
-- `f_tensor_len(...)`: number of tensor elements.
-- `f_tensor_at(...)`: pointer to one tensor element.
 - `g_page_reset(...)`: resets a page view to an empty/invalid state.
 
 ## Small example (simplified)
