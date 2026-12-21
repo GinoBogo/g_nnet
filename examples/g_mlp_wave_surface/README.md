@@ -83,15 +83,30 @@ cd build
 
 Training is required first: `-w` holds the starting weights (created randomly
 if missing), and `-x` stores the trained weights that validation reads back
-through `-w`. The default 50 epochs produced these validation metrics on the
-clean grid:
+through `-w`.
+
+Validation reports these metrics on the clean grid:
+
+| Metric | Meaning | Better |
+|---|---|---|
+| Mean squared error (MSE) | Average squared prediction error; large mistakes are penalized strongly. | Lower; `0` is perfect. |
+| Root mean squared error (RMSE) | Square root of MSE; approximates the typical error magnitude. | Lower; `0` is perfect. |
+| Mean absolute error (MAE) | Average absolute difference between predictions and targets. | Lower; `0` is perfect. |
+| Maximum absolute error | Largest absolute error on any single validation sample. | Lower; `0` is perfect. |
+| R² score | Fraction of target variation explained by the network: `1` is perfect, `0` matches predicting the mean, and negative is worse than predicting the mean. | Higher; `1` is perfect. |
+
+The target values have no physical units and lie in `[-1, 1]`, so RMSE, MAE,
+and maximum absolute error are expressed on that same numeric scale. MSE uses
+squared target units, and R² is dimensionless.
+
+The default 50 epochs produced:
 
 ```text
-MSE: 0.000989
-RMSE: 0.031450
-MAE: 0.023723
+Mean squared error (MSE): 0.000989
+Root mean squared error (RMSE): 0.031450
+Mean absolute error (MAE): 0.023723
 Maximum absolute error: 0.163245
-R2 score: 0.992715
+R² score: 0.992715
 ```
 
 ## Data formats
