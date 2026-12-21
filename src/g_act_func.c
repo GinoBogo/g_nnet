@@ -8,10 +8,11 @@
  */
 
 #include "g_act_func.h"
-#include "g_page.h"
 
 #include <math.h>   // expf, tanhf, log1pf
 #include <stddef.h> // NULL
+
+#include "g_page.h"
 
 // -----------------------------------------------------------------------------
 // SECTION: local helpers

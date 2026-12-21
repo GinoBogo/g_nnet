@@ -8,14 +8,14 @@
  */
 
 #include "g_neuron.h"
-#include "g_act_func.h"
 
 #include <assert.h> // assert
 #include <stddef.h> // NULL
 
+#include "g_act_func.h"
+
 // -----------------------------------------------------------------------------
 // SECTION: local helpers
-
 
 /**
  * @brief Clear a neuron's data fields and safety flag.

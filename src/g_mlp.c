@@ -279,7 +279,7 @@ static bool Create(struct g_mlp_t *self, g_pages_t *pages) {
     // created yet, so a validation failure leaves the network untouched (matching
     // the pre-vtable behavior where g_layer.Check ran before any Create).
     if (rvalue) {
-        const int L = pages->len;
+        const int  L      = pages->len;
         g_layer_t *layers = self->resources.layers;
 
         self->pages      = pages;
