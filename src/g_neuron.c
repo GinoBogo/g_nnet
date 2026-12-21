@@ -82,7 +82,7 @@ static bool _af_args_check(g_page_t *page) {
  *         dy_dz lengths, and the @c x, @c w, @c z, @c y and @c dy_dz pointers
  *         are non-NULL; false otherwise.
  */
-static bool _neuron_page_check(g_page_t *page, int n_id) {
+static bool _page_check(g_page_t *page, int n_id) {
     bool rvalue = page != NULL;
 
     if (rvalue) {
@@ -108,7 +108,7 @@ static bool Create(struct g_neuron_t *self, g_page_t *page, int n_id) {
     bool rvalue = false;
 
     if (self != NULL) {
-        rvalue = _neuron_page_check(page, n_id);
+        rvalue = _page_check(page, n_id);
 
         // Resolve and validate BEFORE mutating the shared page, so a failed
         // Create never leaves a stale page->af_call behind.

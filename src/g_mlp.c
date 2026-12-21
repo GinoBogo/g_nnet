@@ -55,7 +55,7 @@ static void _unsafe_reset(g_mlp_t *self) {
  * @return true if the network and every layer are safe, every layer's
  *         step-order flags are clear, and the network's own flags are clear.
  */
-static bool _network_update_safe(const g_mlp_t *self) {
+static bool _update_safe(const g_mlp_t *self) {
     bool rvalue = (self != NULL) && self->_is_safe &&                     //
                   (self->layers.ptr != NULL) && (self->layers.len > 0) && //
                   !self->_fwd_done && !self->_err_done && !self->_adj_done;
@@ -77,7 +77,7 @@ static bool _network_update_safe(const g_mlp_t *self) {
  * @return Sum of all layer @c w.row * w.col, or 0 if any layer is invalid or
  *         the total would overflow @c int.
  */
-static int _network_weights_count(const g_mlp_t *self) {
+static int _weights_count(const g_mlp_t *self) {
     int  rvalue = 0;
     bool valid  = (self != NULL) && self->_is_safe && //
                   (self->layers.ptr != NULL) && (self->layers.len > 0);
@@ -413,7 +413,7 @@ static bool Get_Weights(const g_mlp_t *self, float *dst, int count) {
                   (self->layers.ptr != NULL) && (self->layers.len > 0);
 
     if (rvalue) {
-        const int expected = _network_weights_count(self);
+        const int expected = _weights_count(self);
 
         rvalue = (expected > 0) && (count == expected);
     }
@@ -449,10 +449,10 @@ static bool Get_Weights(const g_mlp_t *self, float *dst, int count) {
  *         mismatch or non-finite source values.
  */
 static bool Set_Weights(g_mlp_t *self, const float *src, int count) {
-    bool rvalue = _network_update_safe(self) && (src != NULL);
+    bool rvalue = _update_safe(self) && (src != NULL);
 
     if (rvalue) {
-        const int expected = _network_weights_count(self);
+        const int expected = _weights_count(self);
 
         rvalue = (expected > 0) && (count == expected) && _all_finite(src, count);
     }
@@ -523,7 +523,7 @@ static bool Get_Layer_Weights(const g_mlp_t *self, int layer_idx, float *dst, in
  *         size mismatch or non-finite source values.
  */
 static bool Set_Layer_Weights(g_mlp_t *self, int layer_idx, const float *src, int count) {
-    bool rvalue = _network_update_safe(self) && (layer_idx >= 0) && //
+    bool rvalue = _update_safe(self) && (layer_idx >= 0) && //
                   (layer_idx < self->layers.len);
 
     if (rvalue) {

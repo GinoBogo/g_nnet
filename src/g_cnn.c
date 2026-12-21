@@ -159,7 +159,7 @@ static bool _dense_input_grad(const g_page_t *page, float *out) {
  * @return true if the runner, dense head and every stage are safe and all
  *         step-order flags are clear.
  */
-static bool _cnn_update_safe(const g_cnn_t *self) {
+static bool _update_safe(const g_cnn_t *self) {
     bool rvalue = (self != NULL) && self->_is_safe &&                                 //
                   (self->stages != NULL) && (self->stages_len > 0) &&                 //
                   self->dense._is_safe &&                                             //
@@ -208,7 +208,7 @@ static bool _cnn_update_safe(const g_cnn_t *self) {
  * @return Total parameter count, or 0 if invalid or the total would overflow
  *         @c int.
  */
-static int _cnn_weights_count(const g_cnn_t *self) {
+static int _weights_count(const g_cnn_t *self) {
     int  rvalue = 0;
     bool valid  = (self != NULL) && self->_is_safe &&                 //
                   (self->stages != NULL) && (self->stages_len > 0) && //
@@ -530,7 +530,7 @@ static bool Get_Weights(const g_cnn_t *self, float *dst, int count) {
     bool rvalue = (self != NULL) && (dst != NULL) && self->_is_safe;
 
     if (rvalue) {
-        const int expected = _cnn_weights_count(self);
+        const int expected = _weights_count(self);
 
         rvalue = (expected > 0) && (count == expected);
     }
@@ -580,10 +580,10 @@ static bool Get_Weights(const g_cnn_t *self, float *dst, int count) {
  *         mismatch or non-finite source values.
  */
 static bool Set_Weights(g_cnn_t *self, const float *src, int count) {
-    bool rvalue = _cnn_update_safe(self) && (src != NULL);
+    bool rvalue = _update_safe(self) && (src != NULL);
 
     if (rvalue) {
-        const int expected = _cnn_weights_count(self);
+        const int expected = _weights_count(self);
 
         rvalue = (expected > 0) && (count == expected) && _all_finite(src, count);
     }

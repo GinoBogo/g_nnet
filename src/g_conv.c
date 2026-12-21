@@ -191,7 +191,7 @@ static void _apply_activation(g_conv_t *self) {
  * @param[in] self  Layer to test; may be NULL.
  * @return true if the layer is safe and all step-order flags are clear.
  */
-static bool _conv_update_safe(const g_conv_t *self) {
+static bool _update_safe(const g_conv_t *self) {
     return (self != NULL) && self->_is_safe && //
            !self->_fwd_done && !self->_err_done && !self->_adj_done;
 }
@@ -203,7 +203,7 @@ static bool _conv_update_safe(const g_conv_t *self) {
  * @return @c w.len + @c b.len, or 0 if buffers/lengths are invalid or the sum
  *         would overflow @c int.
  */
-static int _conv_weights_count(const g_conv_t *self) {
+static int _weights_count(const g_conv_t *self) {
     int rvalue = 0;
 
     if ((self != NULL) && self->_is_safe && (self->w.ptr != NULL) && //
@@ -357,7 +357,7 @@ static bool Get_Weights(const g_conv_t *self, float *dst, int count) {
     bool rvalue = (self != NULL) && (dst != NULL) && self->_is_safe;
 
     if (rvalue) {
-        const int expected = _conv_weights_count(self);
+        const int expected = _weights_count(self);
 
         rvalue = (expected > 0) && (count == expected);
 
@@ -384,10 +384,10 @@ static bool Get_Weights(const g_conv_t *self, float *dst, int count) {
  *         mismatch or non-finite source values.
  */
 static bool Set_Weights(g_conv_t *self, const float *src, int count) {
-    bool rvalue = _conv_update_safe(self) && (src != NULL);
+    bool rvalue = _update_safe(self) && (src != NULL);
 
     if (rvalue) {
-        const int expected = _conv_weights_count(self);
+        const int expected = _weights_count(self);
 
         rvalue = (expected > 0) && (count == expected) && _all_finite(src, count);
     }

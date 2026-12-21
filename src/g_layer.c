@@ -91,7 +91,7 @@ static void _xavier_uniform_init(float *weights, int fan_in, int fan_out, float 
  * @param[in] self  Layer to test; may be NULL.
  * @return true if the layer is safe and all step-order flags are clear.
  */
-static bool _layer_update_safe(const g_layer_t *self) {
+static bool _update_safe(const g_layer_t *self) {
     bool rvalue = (self != NULL) && self->_is_safe && (self->page != NULL);
 
     if (rvalue) {
@@ -443,7 +443,7 @@ static bool Get_Weights(const g_layer_t *self, float *dst, int count) {
  *         mismatch or non-finite source values.
  */
 static bool Set_Weights(g_layer_t *self, const float *src, int count) {
-    bool rvalue = _layer_update_safe(self) && (src != NULL);
+    bool rvalue = _update_safe(self) && (src != NULL);
 
     if (rvalue) {
         const int expected = self->page->w.row * self->page->w.col;
