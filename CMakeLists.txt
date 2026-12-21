@@ -11,6 +11,7 @@ enable_testing()
 # Add examples
 add_subdirectory(examples/g_mlp_7segment_led)
 add_subdirectory(examples/g_mlp_iris)
+add_subdirectory(examples/g_mlp_wave_surface)
 add_subdirectory(examples/g_cnn_shapes)
 
 # Add tests

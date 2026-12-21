@@ -23,6 +23,7 @@ Examples:
 |---|---|
 | [`g_mlp_7segment_led`](g_mlp_7segment_led/README.md) | 7-segment LED digit recognition: train, infer, and validate. |
 | [`g_mlp_iris`](g_mlp_iris/README.md) | Iris flower classification: train, infer, and validate. |
+| [`g_mlp_wave_surface`](g_mlp_wave_surface/README.md) | 2D damped wave-surface regression: train, infer, and validate. |
 | [`g_cnn_shapes`](g_cnn_shapes/README.md) | Synthetic 8×8 shape classification with Conv2D/MaxPool2D layers: train, infer, and validate. |
 
 ## Prerequisites
