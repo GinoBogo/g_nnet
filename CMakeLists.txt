@@ -1,7 +1,8 @@
 cmake_minimum_required(VERSION 3.10)
 
-set(CMAKE_C_COMPILER clang)
-set(CMAKE_CXX_COMPILER clang++)
+# Fallback to gcc/g++ if clang/clang++ are not available.
+find_program(CMAKE_C_COMPILER NAMES clang gcc)
+find_program(CMAKE_CXX_COMPILER NAMES clang++ g++)
 
 project(g_nnet VERSION 1.0)
 
