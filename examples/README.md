@@ -5,6 +5,9 @@ feed-forward (`g_mlp`) and convolutional (`g_cnn`) networks. Each example
 lives in its own subdirectory with its own build target and assets; helpers
 shared between examples live at this level.
 
+![MLP layout generator](./docs/images/generator_mlp_layout.png)
+![CNN layout generator](./docs/images/generator_cnn_layout.png)
+
 ## Contents
 
 Shared utilities:
