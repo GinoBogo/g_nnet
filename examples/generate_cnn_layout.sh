@@ -25,5 +25,9 @@ else
     pip install flet 2>/dev/null || true
 fi
 
-nohup ./generate_cnn_layout.py > generate_cnn_layout.log 2>&1 &
-disown
+if [[ $# -gt 0 ]]; then
+    exec ./generate_cnn_layout.py "$@"
+else
+    nohup ./generate_cnn_layout.py > generate_cnn_layout.log 2>&1 &
+    disown
+fi
