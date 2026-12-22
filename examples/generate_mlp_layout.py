@@ -475,20 +475,18 @@ def generate_data_arrays(
                     ("float", f"{lname}_dY_dZ[{layers[i]}]", "= {0.0f};"),
                     ("float", f"{lname}_dE_dY[{layers[i]}]", "= {0.0f};"),
                     ("float", f"{lname}_LR", f"= {lr}f;"),
-                    ("float", f"{lname}_LR_BASE", f"= {lr_base}f;"),
+                    (
+                        "float",
+                        f"{lname}_V[{layers[i]}][{layers[i - 1] + 1}]",
+                        "= {{0.0f}};",
+                    ),
                     ("float", f"{lname}_MOMENTUM", f"= {mom}f;"),
+                    ("float", f"{lname}_LR_BASE", f"= {lr_base}f;"),
                     ("g_act_func_type_t", f"{lname}_AF_TYPE", f"= {act};"),
                     ("float", f"{lname}_AF_ARGS[{af_args_len}]", f"= {af_args_init};"),
                 ]
             )
             block.append(("g_neuron_t", f"{lname}_NEURONS[{layers[i]}]", "= {0};"))
-            block.append(
-                (
-                    "float",
-                    f"{lname}_V[{layers[i]}][{layers[i - 1] + 1}]",
-                    "= {{0.0f}};",
-                )
-            )
         max_type = max(len(t) for t, n, v in block)
         max_name = max(len(n) for t, n, v in block)
         for t, n, v in block:
@@ -531,12 +529,12 @@ def generate_linking_body(layers):
             ("dy_dz.len", f"SIZEOF({lname}_dY_dZ)"),
             ("de_dy.ptr", f"{lname}_dE_dY"),
             ("de_dy.len", f"SIZEOF({lname}_dE_dY)"),
+            ("lr", f"{lname}_LR"),
             ("velocity.ptr", f"(float *){lname}_V"),
             ("velocity.row", f"SIZEOF({lname}_V)"),
             ("velocity.col", f"SIZEOF({lname}_V[0])"),
-            ("lr", f"{lname}_LR"),
-            ("lr_base", f"{lname}_LR_BASE"),
             ("momentum", f"{lname}_MOMENTUM"),
+            ("lr_base", f"{lname}_LR_BASE"),
             ("af_type", f"{lname}_AF_TYPE"),
             ("af_args.ptr", f"{lname}_AF_ARGS"),
             ("af_args.len", f"SIZEOF({lname}_AF_ARGS)"),
@@ -2593,8 +2591,8 @@ def _apply_overrides(data, args, parser):
                 data["activations"], count, HIDDEN_DEFAULT
             )
             data["learning_rates"] = _resize_pages(data["learning_rates"], count, 0.01)
-            data["lr_bases"] = _resize_pages(data["lr_bases"], count, 0.01)
             data["momentums"] = _resize_pages(data["momentums"], count, 0.0)
+            data["lr_bases"] = _resize_pages(data["lr_bases"], count, 0.01)
         data["layers"] = layers
         if args.af_args is None:
             data["af_args"] = [
@@ -2615,12 +2613,12 @@ def _apply_overrides(data, args, parser):
         )
         if args.lr_bases is None:
             data["lr_bases"] = list(data["learning_rates"])
-    if args.lr_bases is not None:
-        data["lr_bases"] = _per_layer_list(parser, args.lr_bases, "--lr-bases", count)
     if args.momentums is not None:
         data["momentums"] = _per_layer_list(
             parser, args.momentums, "--momentums", count
         )
+    if args.lr_bases is not None:
+        data["lr_bases"] = _per_layer_list(parser, args.lr_bases, "--lr-bases", count)
     if args.af_args is not None:
         try:
             data["af_args"] = parse_af_args_spec(
@@ -2679,12 +2677,12 @@ def main():
         help="Learning rates for hidden+output layers, comma-separated",
     )
     parser.add_argument(
-        "--lr-bases",
-        help="LR bases for hidden+output layers, comma-separated (defaults to learning rates)",
-    )
-    parser.add_argument(
         "--momentums",
         help="Momentums for hidden+output layers, comma-separated (0 to <1)",
+    )
+    parser.add_argument(
+        "--lr-bases",
+        help="LR bases for hidden+output layers, comma-separated (defaults to learning rates)",
     )
     parser.add_argument(
         "--af-args",

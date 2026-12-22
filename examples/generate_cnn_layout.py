@@ -840,16 +840,16 @@ def generate_source(input_shape, stages, dense, date, lr_decay, lr_multiplier):
         lines.append(f"static float {name}_dY_dZ[{layer['neurons']}] = {{0.0f}};")
         lines.append(f"static float {name}_dE_dY[{layer['neurons']}] = {{0.0f}};")
         lines.append(f"static float {name}_LR = {layer['lr']}f;")
-        lines.append(f"static float {name}_LR_BASE = {layer['lr_base']}f;")
+        lines.append(
+            f"static float {name}_V[{layer['neurons']}][{layer['in_len'] + 1}] = {{{{0.0f}}}};"
+        )
         lines.append(f"static float {name}_MOMENTUM = {layer['momentum']}f;")
+        lines.append(f"static float {name}_LR_BASE = {layer['lr_base']}f;")
         lines.append(f"static const g_act_func_type_t {name}_AF_TYPE = {layer['af']};")
         lines.append(
             f"static float {name}_AF_ARGS[{layer['af_args_len']}] = {layer['af_args_init']};"
         )
         lines.append(f"static g_neuron_t {name}_NEURONS[{layer['neurons']}] = {{0}};")
-        lines.append(
-            f"static float {name}_V[{layer['neurons']}][{layer['in_len'] + 1}] = {{{{0.0f}}}};"
-        )
         lines.append("")
     lines.append("// Caller-owned dense resources (layers + neuron descriptors)")
     lines.append(f"static g_layer_t DENSE_LAYERS[{len(dense)}] = {{0}};")
@@ -1029,15 +1029,15 @@ def generate_source(input_shape, stages, dense, date, lr_decay, lr_multiplier):
         lines.append(f"    PAGE[{d_n}].de_dy.ptr = {name}_dE_dY;")
         lines.append(f"    PAGE[{d_n}].de_dy.len = SIZEOF({name}_dE_dY);")
         lines.append(f"    PAGE[{d_n}].lr = {name}_LR;")
-        lines.append(f"    PAGE[{d_n}].lr_base = {name}_LR_BASE;")
-        lines.append(f"    PAGE[{d_n}].momentum = {name}_MOMENTUM;")
         lines.append(f"    PAGE[{d_n}].mse = 0.0f;")
-        lines.append(f"    PAGE[{d_n}].af_type = {name}_AF_TYPE;")
-        lines.append(f"    PAGE[{d_n}].af_args.ptr = {name}_AF_ARGS;")
-        lines.append(f"    PAGE[{d_n}].af_args.len = SIZEOF({name}_AF_ARGS);")
         lines.append(f"    PAGE[{d_n}].velocity.ptr = (float *){name}_V;")
         lines.append(f"    PAGE[{d_n}].velocity.row = SIZEOF({name}_V);")
         lines.append(f"    PAGE[{d_n}].velocity.col = SIZEOF({name}_V[0]);")
+        lines.append(f"    PAGE[{d_n}].momentum = {name}_MOMENTUM;")
+        lines.append(f"    PAGE[{d_n}].lr_base = {name}_LR_BASE;")
+        lines.append(f"    PAGE[{d_n}].af_type = {name}_AF_TYPE;")
+        lines.append(f"    PAGE[{d_n}].af_args.ptr = {name}_AF_ARGS;")
+        lines.append(f"    PAGE[{d_n}].af_args.len = SIZEOF({name}_AF_ARGS);")
         lines.append("")
     lines.append(f"    layout->pages = (g_pages_t){{PAGE, {len(dense)}}};")
     lines.append("    layout->input = (f_vector_t){INPUT_X, SIZEOF(INPUT_X)};")
@@ -4173,13 +4173,13 @@ def _apply_cnn_overrides(
             dense_layers[key][i] = value
 
     apply_conv(conv_learning_rates, "lr", "--conv-learning-rates")
-    apply_conv(conv_lr_bases, "lr_base", "--conv-lr-bases")
     apply_conv(conv_momentums, "momentum", "--conv-momentums")
+    apply_conv(conv_lr_bases, "lr_base", "--conv-lr-bases")
     apply_conv(conv_lr_decays, "lr_decay", "--conv-lr-decays")
     apply_conv(conv_lr_multipliers, "lr_multiplier", "--conv-lr-multipliers")
     apply_dense(dense_learning_rates, "learning_rates", "--dense-learning-rates")
-    apply_dense(dense_lr_bases, "lr_bases", "--dense-lr-bases")
     apply_dense(dense_momentums, "momentums", "--dense-momentums")
+    apply_dense(dense_lr_bases, "lr_bases", "--dense-lr-bases")
     return cnn_stages, dense_layers, momentum, lr_decay, lr_multiplier
 
 
@@ -4255,16 +4255,16 @@ def main():
         help="Comma-separated learning rates for conv stages, in order.",
     )
     parser.add_argument(
-        "--conv-lr-bases",
-        metavar="LIST",
-        default=None,
-        help="Comma-separated LR bases for conv stages, in order.",
-    )
-    parser.add_argument(
         "--conv-momentums",
         metavar="LIST",
         default=None,
         help="Comma-separated momentums for conv stages, in order.",
+    )
+    parser.add_argument(
+        "--conv-lr-bases",
+        metavar="LIST",
+        default=None,
+        help="Comma-separated LR bases for conv stages, in order.",
     )
     parser.add_argument(
         "--conv-lr-decays",
@@ -4295,16 +4295,16 @@ def main():
         help="Comma-separated learning rates for dense layers, in order.",
     )
     parser.add_argument(
-        "--dense-lr-bases",
-        metavar="LIST",
-        default=None,
-        help="Comma-separated LR bases for dense layers, in order.",
-    )
-    parser.add_argument(
         "--dense-momentums",
         metavar="LIST",
         default=None,
         help="Comma-separated momentums for dense layers, in order.",
+    )
+    parser.add_argument(
+        "--dense-lr-bases",
+        metavar="LIST",
+        default=None,
+        help="Comma-separated LR bases for dense layers, in order.",
     )
     parser.add_argument(
         "--dense-activations",
@@ -4358,10 +4358,10 @@ def main():
     conv_learning_rates = _optional_float_list(
         args.conv_learning_rates, "--conv-learning-rates", parser
     )
-    conv_lr_bases = _optional_float_list(args.conv_lr_bases, "--conv-lr-bases", parser)
     conv_momentums = _optional_float_list(
         args.conv_momentums, "--conv-momentums", parser
     )
+    conv_lr_bases = _optional_float_list(args.conv_lr_bases, "--conv-lr-bases", parser)
     conv_lr_decays = _optional_float_list(
         args.conv_lr_decays, "--conv-lr-decays", parser
     )
@@ -4383,11 +4383,11 @@ def main():
     dense_learning_rates = _optional_float_list(
         args.dense_learning_rates, "--dense-learning-rates", parser
     )
-    dense_lr_bases = _optional_float_list(
-        args.dense_lr_bases, "--dense-lr-bases", parser
-    )
     dense_momentums = _optional_float_list(
         args.dense_momentums, "--dense-momentums", parser
+    )
+    dense_lr_bases = _optional_float_list(
+        args.dense_lr_bases, "--dense-lr-bases", parser
     )
     dense_activations = None
     if args.dense_activations is not None:
