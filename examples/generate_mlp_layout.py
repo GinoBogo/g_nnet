@@ -84,11 +84,6 @@ LARGE_LAYOUT_WARN_BYTES = 8 * 1024 * 1024
 
 # Display / styling
 MONO = "DejaVu Sans Mono"
-NET_ROWS = 9
-NET_COL_W = 96
-NET_GAP_W = 56
-NET_ARROW = "─────▶"
-NET_SIZE = 14
 SRC_SIZE = 14
 
 # ------------------------------------------------------------------------------
@@ -1173,84 +1168,106 @@ def check_ui_limits(data):
         )
 
 
-def render_network_flet(layers, activations):
-    """Build Flet controls for the network visualization."""
+def render_network_flet(
+    layers,
+    activations,
+    learning_rates=None,
+    momentums=None,
+    lr_bases=None,
+    af_args=None,
+):
+    """Build Flet controls for the network visualization as vertical tiles."""
     last = len(layers) - 1
+    learning_rates = learning_rates or [None] * len(activations)
+    momentums = momentums or [None] * len(activations)
+    lr_bases = lr_bases or [None] * len(activations)
+    af_args = af_args or [None] * len(activations)
 
-    def color_for(j):
-        """Return the display color for a layer index."""
-        if j == 0:
-            return ft.Colors.GREEN_400
-        if j == last:
-            return ft.Colors.PURPLE_300
-        return ft.Colors.CYAN_400
-
-    columns = []
-    for n in layers:
-        if n <= NET_ROWS:
-            cells = ["●"] * n
-        else:
-            half = (NET_ROWS - 1) // 2
-            cells = ["●"] * half + ["⋮"] + ["●"] * half
-        pad = NET_ROWS - len(cells)
-        columns.append([""] * (pad // 2) + cells + [""] * (pad - pad // 2))
-    arrow_row = NET_ROWS // 2
-
-    def cell(content, width, color=None, bold=False, size=NET_SIZE):
-        """Build a fixed-width text cell for the network diagram."""
-        return ft.Container(
-            width=width,
-            alignment=ft.Alignment.CENTER,
-            content=ft.Text(
-                content,
-                color=color or ft.Colors.WHITE,
-                weight=ft.FontWeight.BOLD if bold else ft.FontWeight.NORMAL,
+    def block(title, shape, details, color):
+        """Build one topology tile for the network diagram."""
+        detail_controls = [
+            ft.Text(
+                line,
+                color=ft.Colors.GREY_400,
                 font_family=MONO,
-                size=size,
-                text_align=ft.TextAlign.CENTER,
-                no_wrap=True,
+                size=11,
             )
-            if content
-            else ft.Text("", size=size),
+            for line in details
+        ]
+        return ft.Container(
+            content=ft.Column(
+                [
+                    ft.Row(
+                        [
+                            ft.Text(
+                                title,
+                                color=color,
+                                weight=ft.FontWeight.BOLD,
+                                font_family=MONO,
+                                size=12,
+                            ),
+                            ft.Text(
+                                f"  {shape}",
+                                color=ft.Colors.WHITE,
+                                weight=ft.FontWeight.BOLD,
+                                font_family=MONO,
+                                size=12,
+                            ),
+                        ],
+                        spacing=4,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    ),
+                    *detail_controls,
+                ],
+                spacing=2,
+                tight=True,
+            ),
+            width=320,
+            padding=10,
+            border=ft.Border.all(1, ft.Colors.GREY_700),
+            border_radius=6,
         )
 
-    rows = []
-    for r in range(NET_ROWS):
-        row_controls = []
-        for j, column in enumerate(columns):
-            row_controls.append(
-                cell(column[r], NET_COL_W, color=color_for(j), bold=True)
+    blocks = [
+        block("INPUT", f"{layers[0]} neurons", ["input features"], ft.Colors.GREEN_400)
+    ]
+    for i in range(1, len(layers)):
+        idx = i - 1
+        is_output = i == last
+        title = "OUTPUT" if is_output else f"HIDDEN {i}"
+        color = ft.Colors.GREEN_400 if is_output else ft.Colors.CYAN_400
+        in_n = layers[i - 1]
+        out_n = layers[i]
+        details = [
+            f"in -> out: {in_n} -> {out_n}",
+            f"act: {activations[idx]}",
+            f"lr: {learning_rates[idx]}",
+            f"momentum: {momentums[idx]}",
+            f"lr_base: {lr_bases[idx]}",
+        ]
+        args = af_args[idx]
+        if args is not None:
+            details.append(f"af_args: {format_af_args(args)}")
+        details.append(f"weights: {out_n * (in_n + 1)}")
+        blocks.append(block(title, f"{out_n} neurons", details, color))
+
+    controls = []
+    for index, item in enumerate(blocks):
+        controls.append(item)
+        if index < len(blocks) - 1:
+            controls.append(
+                ft.Container(
+                    content=ft.Text("↓", color=ft.Colors.GREY_500, size=20),
+                    width=320,
+                    alignment=ft.Alignment.CENTER,
+                )
             )
-            if j < last:
-                arrow = NET_ARROW if r == arrow_row else ""
-                row_controls.append(cell(arrow, NET_GAP_W, color=ft.Colors.GREY_500))
-        rows.append(
-            ft.Row(row_controls, spacing=0, alignment=ft.MainAxisAlignment.START)
-        )
-    # Numbers row
-    num_controls = []
-    for j, n in enumerate(layers):
-        num_controls.append(cell(str(n), NET_COL_W, color=color_for(j), bold=True))
-        if j < last:
-            num_controls.append(cell("", NET_GAP_W))
-    rows.append(ft.Row(num_controls, spacing=0, alignment=ft.MainAxisAlignment.START))
-    # Labels row
-    label_controls = []
-    for j in range(len(layers)):
-        name = "input" if j == 0 else ("output" if j == last else f"hidden {j}")
-        label_controls.append(cell(name, NET_COL_W, color=ft.Colors.GREY_500, size=12))
-        if j < last:
-            label_controls.append(cell("", NET_GAP_W))
-    rows.append(ft.Row(label_controls, spacing=0, alignment=ft.MainAxisAlignment.START))
-    # Activations row
-    act_controls = []
-    for j in range(len(layers)):
-        act = "" if j == 0 else activations[j - 1]
-        act_controls.append(cell(act, NET_COL_W, color=ft.Colors.GREY_300, size=12))
-        if j < last:
-            act_controls.append(cell("", NET_GAP_W))
-    rows.append(ft.Row(act_controls, spacing=0, alignment=ft.MainAxisAlignment.START))
-    return ft.Column(rows, spacing=2, tight=True)
+    return ft.Column(
+        controls,
+        spacing=4,
+        scroll=ft.ScrollMode.AUTO,
+        horizontal_alignment=ft.CrossAxisAlignment.START,
+    )
 
 
 def highlight_c_code(code):
@@ -2233,7 +2250,12 @@ if FLET_AVAILABLE:
             self.status_text.value = "\n".join(lines)
             self.status_text.color = ft.Colors.GREEN_400
             self.network_view.content = render_network_flet(
-                layers, params["activations"]
+                layers,
+                params["activations"],
+                params["learning_rates"],
+                params["momentums"],
+                params["lr_bases"],
+                params["af_args"],
             )
             header, source = render_files(
                 layers,

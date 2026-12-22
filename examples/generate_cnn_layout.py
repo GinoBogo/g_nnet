@@ -1987,11 +1987,11 @@ def _with_current(options, current):
 
 
 def render_cnn_network_flet(input_shape, stages, dense):
-    """Build a horizontally scrolling CNN topology bar with two rows per layer."""
+    """Build a vertical CNN topology view as tiles with useful layer info."""
     c_in, h_in, w_in = input_shape
 
-    def block(title, shape, detail, color):
-        """Build one topology block for the network diagram."""
+    def block(title, shape, details, color):
+        """Build one topology tile for the network diagram."""
         return ft.Container(
             content=ft.Column(
                 [
@@ -2001,31 +2001,35 @@ def render_cnn_network_flet(input_shape, stages, dense):
                                 title,
                                 color=color,
                                 weight=ft.FontWeight.BOLD,
-                                font_family="DejaVu Sans Mono",
+                                font_family=MONO,
                                 size=12,
                             ),
                             ft.Text(
                                 f"  {shape}",
                                 color=ft.Colors.WHITE,
                                 weight=ft.FontWeight.BOLD,
-                                font_family="DejaVu Sans Mono",
+                                font_family=MONO,
                                 size=12,
                             ),
                         ],
                         spacing=4,
                         vertical_alignment=ft.CrossAxisAlignment.CENTER,
                     ),
-                    ft.Text(
-                        detail,
-                        color=ft.Colors.GREY_400,
-                        font_family="DejaVu Sans Mono",
-                        size=11,
-                    ),
+                    *[
+                        ft.Text(
+                            line,
+                            color=ft.Colors.GREY_400,
+                            font_family=MONO,
+                            size=11,
+                        )
+                        for line in details
+                    ],
                 ],
                 spacing=2,
+                tight=True,
             ),
-            width=230,
-            padding=8,
+            width=360,
+            padding=10,
             border=ft.Border.all(1, ft.Colors.GREY_700),
             border_radius=6,
         )
@@ -2034,46 +2038,64 @@ def render_cnn_network_flet(input_shape, stages, dense):
         block(
             "INPUT",
             f"{c_in}x{h_in}x{w_in}",
-            "input tensor",
+            [f"input tensor ({c_in * h_in * w_in} values)"],
             ft.Colors.GREEN_400,
         )
     ]
     for stage in stages:
+        in_c, in_h, in_w = stage["in_shape"]
         out_c, out_h, out_w = stage["out_shape"]
-        shape = f"{out_c}x{out_h}x{out_w}"
+        in_shape = f"{in_c}x{in_h}x{in_w}"
+        out_shape = f"{out_c}x{out_h}x{out_w}"
         if stage["kind"] == "conv":
             pad = "same" if stage["ph"] == stage["kh"] // 2 else "valid"
-            detail = (
-                f"{stage['kh']}x{stage['kw']} conv, stride "
-                f"{stage['sh']}x{stage['sw']}, pad {pad}, "
-                f"{stage['af']}, lr {stage['lr']}"
-            )
+            details = [
+                f"in -> out: {in_shape} -> {out_shape}",
+                f"kernel: {stage['kh']}x{stage['kw']}, stride: {stage['sh']}x{stage['sw']}, pad: {pad}",
+                f"act: {stage['af']}, lr: {stage['lr']}, momentum: {stage['momentum']}",
+                f"lr_base: {stage['lr_base']}, lr_decay: {stage['lr_decay']}, lr_mult: {stage['lr_multiplier']}",
+                f"af_args: {format_af_args(stage.get('af_args', default_af_args(stage['af'], 1)))}",
+                f"weights: {stage['w_len']} (+{stage['b_len']} bias)",
+            ]
             color = ft.Colors.CYAN_400
         else:
-            detail = (
-                f"max pool {stage['kh']}x{stage['kw']}, "
-                f"stride {stage['sh']}x{stage['sw']}"
-            )
+            details = [
+                f"in -> out: {in_shape} -> {out_shape}",
+                f"max pool: {stage['kh']}x{stage['kw']}, stride: {stage['sh']}x{stage['sw']}",
+                f"argmax entries: {stage['p_len']}",
+            ]
             color = ft.Colors.CYAN_400
-        blocks.append(block(stage["name"], shape, detail, color))
+        blocks.append(block(stage["name"], out_shape, details, color))
+
     last = len(dense) - 1
     for n, layer in enumerate(dense):
         label = "OUTPUT" if n == last else f"HIDDEN {n + 1}"
         color = ft.Colors.GREEN_400
-        detail = (
-            f"{layer['in_len']} -> {layer['neurons']}, {layer['af']}, lr {layer['lr']}"
-        )
-        blocks.append(block(label, str(layer["neurons"]), detail, color))
+        details = [
+            f"in -> out: {layer['in_len']} -> {layer['neurons']}",
+            f"act: {layer['af']}, lr: {layer['lr']}, momentum: {layer['momentum']}",
+            f"lr_base: {layer['lr_base']}",
+            f"af_args: {format_af_args(layer.get('af_args', default_af_args(layer['af'], layer['neurons'])))}",
+            f"weights: {layer['neurons'] * (layer['in_len'] + 1)}",
+        ]
+        blocks.append(block(label, f"{layer['neurons']} neurons", details, color))
+
     controls = []
     for index, item in enumerate(blocks):
         controls.append(item)
         if index < len(blocks) - 1:
-            controls.append(ft.Text("›", color=ft.Colors.GREY_500, size=20))
-    return ft.Row(
+            controls.append(
+                ft.Container(
+                    content=ft.Text("↓", color=ft.Colors.GREY_500, size=20),
+                    width=360,
+                    alignment=ft.Alignment.CENTER,
+                )
+            )
+    return ft.Column(
         controls,
-        spacing=6,
+        spacing=4,
         scroll=ft.ScrollMode.AUTO,
-        vertical_alignment=ft.CrossAxisAlignment.START,
+        horizontal_alignment=ft.CrossAxisAlignment.START,
     )
 
 
