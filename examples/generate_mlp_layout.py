@@ -904,7 +904,7 @@ def prompt_easy(task_hint="classification"):
         return layers, activations, learning_rates, momentums, task
     print("\nSwitching to manual setup.\n")
     layers = prompt_layers()
-    activations = prompt_activations(len(layers) - 1, task=task)
+    activations = prompt_activations(layers, task=task)
     learning_rates = prompt_learning_rates(len(layers) - 1)
     momentums = prompt_momentums(len(layers) - 1)
     return layers, activations, learning_rates, momentums, task
@@ -927,8 +927,9 @@ def prompt_layers():
     return layers
 
 
-def prompt_activations(n_hidden_output, task="classification"):
+def prompt_activations(layers, task="classification"):
     """Prompt for activations of hidden and output layers."""
+    n_hidden_output = len(layers) - 1
     print("\nAvailable activation functions:")
     for idx, name in enumerate(ACTIVATION_FUNCTIONS):
         print(f"  {idx}: {name}")
@@ -938,9 +939,7 @@ def prompt_activations(n_hidden_output, task="classification"):
             default_idx = ACTIVATION_FUNCTIONS.index(HIDDEN_DEFAULT)
             label = f"hidden layer {i + 1}"
         else:
-            default_name = (
-                CLASS_OUTPUT_DEFAULT if task == "classification" else REG_OUTPUT_DEFAULT
-            )
+            default_name = default_output_activation(task, layers[-1])
             default_idx = ACTIVATION_FUNCTIONS.index(default_name)
             label = f"output layer {i + 1}"
         while True:
@@ -1237,7 +1236,6 @@ def make_dropdown(**kwargs):
 # Flet UI
 # ------------------------------------------------------------------------------
 if FLET_AVAILABLE:
-
     BUTTON_CURSOR = ft.ButtonStyle(mouse_cursor=ft.MouseCursor.CLICK)
 
     class MlpLayoutFletApp:
@@ -1597,19 +1595,34 @@ if FLET_AVAILABLE:
                 [
                     self.output_dir_field,
                     ft.Button(
-                        "Browse", icon=ft.Icons.FOLDER_OPEN, on_click=self._on_browse, style=BUTTON_CURSOR
+                        "Browse",
+                        icon=ft.Icons.FOLDER_OPEN,
+                        on_click=self._on_browse,
+                        style=BUTTON_CURSOR,
                     ),
                     ft.Button(
-                        "Suggest", icon=ft.Icons.AUTO_AWESOME, on_click=self._on_suggest, style=BUTTON_CURSOR
+                        "Suggest",
+                        icon=ft.Icons.AUTO_AWESOME,
+                        on_click=self._on_suggest,
+                        style=BUTTON_CURSOR,
                     ),
                     ft.Button(
-                        "Open", icon=ft.Icons.FOLDER, on_click=self._on_open_layout, style=BUTTON_CURSOR
+                        "Open",
+                        icon=ft.Icons.FOLDER,
+                        on_click=self._on_open_layout,
+                        style=BUTTON_CURSOR,
                     ),
                     ft.Button(
-                        "Save", icon=ft.Icons.SAVE, on_click=self._on_save_layout, style=BUTTON_CURSOR
+                        "Save",
+                        icon=ft.Icons.SAVE,
+                        on_click=self._on_save_layout,
+                        style=BUTTON_CURSOR,
                     ),
                     ft.FilledButton(
-                        "Generate", icon=ft.Icons.BUILD, on_click=self._on_generate, style=BUTTON_CURSOR
+                        "Generate",
+                        icon=ft.Icons.BUILD,
+                        on_click=self._on_generate,
+                        style=BUTTON_CURSOR,
                     ),
                 ],
                 spacing=8,
@@ -2065,7 +2078,9 @@ if FLET_AVAILABLE:
                 ),
                 actions=[
                     ft.TextButton("Cancel", on_click=on_cancel),
-                    ft.FilledButton("Overwrite", on_click=on_overwrite, style=BUTTON_CURSOR),
+                    ft.FilledButton(
+                        "Overwrite", on_click=on_overwrite, style=BUTTON_CURSOR
+                    ),
                 ],
             )
             self.page.show_dialog(dialog)
@@ -2270,6 +2285,122 @@ def _positive_float(text):
     return value
 
 
+def _csv_layers(parser, text):
+    """Parse --layers into a list of neuron counts."""
+    try:
+        layers = [int(x) for x in text.split(",")]
+    except ValueError:
+        parser.error("--layers must be comma-separated integers")
+    if len(layers) < 2 or any(n < 1 for n in layers):
+        parser.error("--layers needs at least 2 layers with at least 1 neuron each")
+    return layers
+
+
+def _csv_activations(parser, text, count):
+    """Parse --activations and validate the names against the layer count."""
+    activations = [a.strip().upper() for a in text.split(",")]
+    if len(activations) != count or any(
+        a not in ACTIVATION_FUNCTIONS for a in activations
+    ):
+        parser.error(
+            f"--activations needs {count} names from: {', '.join(ACTIVATION_FUNCTIONS)}"
+        )
+    return activations
+
+
+def _per_layer_list(parser, text, option, count):
+    """Parse a per-layer numeric CLI list and check its length."""
+    try:
+        values = [float(x) for x in text.split(",")]
+    except ValueError:
+        parser.error(f"{option} must be comma-separated numbers")
+    if len(values) != count:
+        parser.error(f"{option} needs {count} values")
+    return values
+
+
+def _resize_pages(values, count, default):
+    """Fit a per-layer list to a new layer count, keeping the output layer."""
+    if count <= 0:
+        return []
+    if len(values) == count:
+        return list(values)
+    if not values:
+        return [default] * count
+    hidden = values[:-1][: count - 1]
+    hidden += [default] * (count - 1 - len(hidden))
+    return hidden + [values[-1]]
+
+
+def _default_layout(layers, task):
+    """Build a layout dictionary with default per-layer values."""
+    count = len(layers) - 1
+    return {
+        "task": task,
+        "loss": None,
+        "lr_decay": 1.0,
+        "lr_multiplier": 1.0,
+        "layers": list(layers),
+        "activations": [HIDDEN_DEFAULT] * (count - 1)
+        + [default_output_activation(task, layers[-1])],
+        "learning_rates": [0.01] * count,
+        "momentums": [0.0] * count,
+        "lr_bases": [0.01] * count,
+    }
+
+
+def _apply_overrides(data, args, parser):
+    """Apply command-line overrides to a loaded or default layout dictionary."""
+    if args.layers is not None:
+        layers = _csv_layers(parser, args.layers)
+        count = len(layers) - 1
+        if len(data["layers"]) - 1 != count:
+            data["activations"] = _resize_pages(
+                data["activations"], count, HIDDEN_DEFAULT
+            )
+            data["learning_rates"] = _resize_pages(data["learning_rates"], count, 0.01)
+            data["lr_bases"] = _resize_pages(data["lr_bases"], count, 0.01)
+            data["momentums"] = _resize_pages(data["momentums"], count, 0.0)
+        data["layers"] = layers
+    count = len(data["layers"]) - 1
+    if args.activations is not None:
+        data["activations"] = _csv_activations(parser, args.activations, count)
+    if args.learning_rates is not None:
+        data["learning_rates"] = _per_layer_list(
+            parser, args.learning_rates, "--learning-rates", count
+        )
+        if args.lr_bases is None:
+            data["lr_bases"] = list(data["learning_rates"])
+    if args.lr_bases is not None:
+        data["lr_bases"] = _per_layer_list(parser, args.lr_bases, "--lr-bases", count)
+    if args.momentums is not None:
+        data["momentums"] = _per_layer_list(
+            parser, args.momentums, "--momentums", count
+        )
+    if args.task is not None:
+        data["task"] = args.task
+    if args.loss is not None:
+        data["loss"] = None if args.loss == "auto" else args.loss
+    if args.lr_decay is not None:
+        data["lr_decay"] = args.lr_decay
+    if args.lr_multiplier is not None:
+        data["lr_multiplier"] = args.lr_multiplier
+    return data
+
+
+def _apply_suggest(data, args):
+    """Replace hidden-layer sizes with the UI Suggest defaults."""
+    layers = data["layers"]
+    count = len(layers) - 1
+    hidden = recommend_hidden_sizes(layers[0], layers[-1], count - 1)
+    data["layers"] = [layers[0]] + hidden + [layers[-1]]
+    if args.activations is None:
+        data["activations"] = [HIDDEN_DEFAULT] * (count - 1) + [
+            default_output_activation(data["task"], layers[-1])
+        ]
+    return data
+
+
 def main():
     """Parse CLI arguments and generate or launch the layout tool."""
     parser = argparse.ArgumentParser(
@@ -2298,8 +2429,13 @@ def main():
     )
     parser.add_argument(
         "--loss",
-        choices=["LOSS_MSE", "LOSS_CROSS_ENTROPY"],
-        help="Recommended runtime loss (default: inferred)",
+        choices=["auto", "LOSS_MSE", "LOSS_CROSS_ENTROPY"],
+        help="Recommended runtime loss; 'auto' infers it (default: auto)",
+    )
+    parser.add_argument(
+        "--suggest",
+        action="store_true",
+        help="Replace hidden-layer sizes with suggested values and reset activations unless --activations is given",
     )
     parser.add_argument(
         "--lr-decay",
@@ -2322,7 +2458,7 @@ def main():
     parser.add_argument(
         "--load",
         metavar="FILE",
-        help="Read network parameters from a JSON file (see --save).",
+        help="Read network parameters from a JSON file (see --save); CLI options override its values.",
     )
     parser.add_argument(
         "--save",
@@ -2350,46 +2486,19 @@ def main():
         help="Replace existing mlp_layout.h/.c files (default: refuse)",
     )
     args = parser.parse_args()
+    if args.load and (args.manual or args.cli):
+        parser.error("--load cannot be combined with --manual or --cli")
+    if args.suggest and not (args.layers or args.load):
+        parser.error("--suggest needs --layers or --load")
     loaded = None
     if args.load:
-        if args.layers or args.activations or args.momentums:
-            parser.error(
-                "--load cannot be combined with --layers, --activations or --momentums"
-            )
-        if args.manual or args.cli:
-            parser.error("--load cannot be combined with --manual or --cli")
         try:
             loaded = load_layout_file(args.load)
         except ValueError as exc:
             parser.error(str(exc))
-        if args.learning_rates:
-            try:
-                learning_rates = [float(x) for x in args.learning_rates.split(",")]
-            except ValueError:
-                parser.error("--learning-rates must be comma-separated numbers")
-            n_pages = len(loaded["layers"]) - 1
-            if len(learning_rates) != n_pages:
-                parser.error(f"--learning-rates needs {n_pages} values")
-            loaded["learning_rates"] = learning_rates
-            if args.lr_bases is None:
-                loaded["lr_bases"] = learning_rates
-        if args.lr_bases:
-            try:
-                lr_bases = [float(x) for x in args.lr_bases.split(",")]
-            except ValueError:
-                parser.error("--lr-bases must be comma-separated numbers")
-            n_pages = len(loaded["layers"]) - 1
-            if len(lr_bases) != n_pages:
-                parser.error(f"--lr-bases needs {n_pages} values")
-            loaded["lr_bases"] = lr_bases
-        if args.task is not None:
-            loaded["task"] = args.task
-        if args.loss is not None:
-            loaded["loss"] = args.loss
-        if args.lr_decay is not None:
-            loaded["lr_decay"] = args.lr_decay
-        if args.lr_multiplier is not None:
-            loaded["lr_multiplier"] = args.lr_multiplier
+        loaded = _apply_overrides(loaded, args, parser)
+        if args.suggest:
+            loaded = _apply_suggest(loaded, args)
         args.task = loaded["task"]
         args.loss = loaded["loss"]
         args.lr_decay = loaded["lr_decay"]
@@ -2397,12 +2506,15 @@ def main():
     else:
         if args.task is None:
             args.task = "classification"
+        if args.loss == "auto":
+            args.loss = None
         if args.lr_decay is None:
             args.lr_decay = 1.0
         if args.lr_multiplier is None:
             args.lr_multiplier = 1.0
     if (
         not args.layers
+        and not args.suggest
         and not args.manual
         and not args.cli
         and flet_available("the layout file" if loaded else "the text wizard")
@@ -2416,57 +2528,18 @@ def main():
         return
     print("MLP Layout Generator (.h/.c)")
     if loaded:
-        layers = loaded["layers"]
-        activations = loaded["activations"]
-        learning_rates = loaded["learning_rates"]
-        momentums = loaded["momentums"]
-        task = args.task
+        params = loaded
         print(f"Network parameters read from '{args.load}'.")
     elif args.layers:
-        try:
-            layers = [int(x) for x in args.layers.split(",")]
-        except ValueError:
-            parser.error("--layers must be comma-separated integers")
-        if len(layers) < 2 or any(n < 1 for n in layers):
-            parser.error("--layers needs at least 2 layers with at least 1 neuron each")
-        n_pages = len(layers) - 1
-        if args.activations:
-            activations = [a.strip().upper() for a in args.activations.split(",")]
-        else:
-            activations = [HIDDEN_DEFAULT] * max(0, n_pages - 1) + [
-                CLASS_OUTPUT_DEFAULT
-                if args.task == "classification"
-                else REG_OUTPUT_DEFAULT
-            ]
-        if len(activations) != n_pages or any(
-            a not in ACTIVATION_FUNCTIONS for a in activations
-        ):
-            parser.error(
-                f"--activations needs {n_pages} names from: {', '.join(ACTIVATION_FUNCTIONS)}"
-            )
-        if args.learning_rates:
-            try:
-                learning_rates = [float(x) for x in args.learning_rates.split(",")]
-            except ValueError:
-                parser.error("--learning-rates must be comma-separated numbers")
-        else:
-            learning_rates = [0.01] * n_pages
-        if len(learning_rates) != n_pages:
-            parser.error(f"--learning-rates needs {n_pages} values")
-        if args.momentums:
-            try:
-                momentums = [float(x) for x in args.momentums.split(",")]
-            except ValueError:
-                parser.error("--momentums must be comma-separated numbers")
-        else:
-            momentums = [0.0] * n_pages
-        if len(momentums) != n_pages:
-            parser.error(f"--momentums needs {n_pages} values")
-        task = args.task
+        params = _apply_overrides(
+            _default_layout(_csv_layers(parser, args.layers), args.task), args, parser
+        )
+        if args.suggest:
+            params = _apply_suggest(params, args)
     else:
         if args.manual:
             layers = prompt_layers()
-            activations = prompt_activations(len(layers) - 1, task=args.task)
+            activations = prompt_activations(layers, task=args.task)
             learning_rates = prompt_learning_rates(len(layers) - 1)
             momentums = prompt_momentums(len(layers) - 1)
             task = args.task
@@ -2474,22 +2547,30 @@ def main():
             layers, activations, learning_rates, momentums, task = prompt_easy(
                 args.task
             )
-    if loaded is not None:
-        lr_bases = loaded["lr_bases"]
-    else:
-        lr_bases = list(learning_rates)
-    if args.lr_bases:
-        try:
-            lr_bases = [float(x) for x in args.lr_bases.split(",")]
-        except ValueError:
-            parser.error("--lr-bases must be comma-separated numbers")
-    n_pages = len(layers) - 1
-    if len(lr_bases) != n_pages:
-        parser.error(f"--lr-bases needs {n_pages} values")
-    loss_type = recommend_loss(activations, task, args.loss)
+        params = {
+            "task": task,
+            "loss": args.loss,
+            "lr_decay": args.lr_decay,
+            "lr_multiplier": args.lr_multiplier,
+            "layers": layers,
+            "activations": activations,
+            "learning_rates": learning_rates,
+            "momentums": momentums,
+            "lr_bases": list(learning_rates),
+        }
+        if args.lr_bases is not None:
+            params["lr_bases"] = _per_layer_list(
+                parser, args.lr_bases, "--lr-bases", len(layers) - 1
+            )
+    loss_type = recommend_loss(params["activations"], params["task"], params["loss"])
     try:
         warnings = validate_setup(
-            layers, activations, learning_rates, momentums, loss_type, lr_bases
+            params["layers"],
+            params["activations"],
+            params["learning_rates"],
+            params["momentums"],
+            loss_type,
+            params["lr_bases"],
         )
     except ValueError as exc:
         parser.error(str(exc))
@@ -2500,29 +2581,29 @@ def main():
             save_layout_file(
                 args.save,
                 layout_to_dict(
-                    layers,
-                    activations,
-                    learning_rates,
-                    momentums,
-                    task,
-                    args.loss,
-                    args.lr_decay,
-                    args.lr_multiplier,
-                    lr_bases=lr_bases,
+                    params["layers"],
+                    params["activations"],
+                    params["learning_rates"],
+                    params["momentums"],
+                    params["task"],
+                    params["loss"],
+                    params["lr_decay"],
+                    params["lr_multiplier"],
+                    lr_bases=params["lr_bases"],
                 ),
             )
         except OSError as exc:
             parser.error(f"could not write {args.save}: {exc}")
         print(f"Network parameters saved to '{args.save}'.")
     header, source = render_files(
-        layers,
-        activations,
-        learning_rates,
-        momentums,
+        params["layers"],
+        params["activations"],
+        params["learning_rates"],
+        params["momentums"],
         loss_type,
-        args.lr_decay,
-        args.lr_multiplier,
-        lr_bases=lr_bases,
+        params["lr_decay"],
+        params["lr_multiplier"],
+        lr_bases=params["lr_bases"],
     )
     for message in write_outputs(
         args.output_dir, header, source, overwrite=args.overwrite
