@@ -65,6 +65,8 @@ AF_ARGS_INIT = {
     "SIGMOID": ("{0.0f}", 1),
     "SOFTMAX": ("{0.0f, 0.0f}", 2),
 }
+# Activations whose AF args are meaningful user parameters.
+AF_ARGS_EDITABLE = {"LEAKY_RELU", "ELU", "PRELU"}
 
 # Generated file names
 MLP_HEADER_NAME = "mlp_layout.h"
@@ -265,18 +267,128 @@ def recommend_loss(activations, task, explicit_loss=None):
     return "LOSS_MSE"
 
 
-def estimate_float_bytes(layers):
+def default_af_args(act, neurons):
+    """Return the default AF args list for an activation and layer size."""
+    if act == "PRELU":
+        return [0.01] * neurons
+    init, _ = AF_ARGS_INIT.get(act, ("{0.0f}", 1))
+    inner = init.strip("{}")
+    return [float(x.strip().removesuffix("f")) for x in inner.split(",")]
+
+
+def af_args_editable(act):
+    """Return True when AF args are a meaningful user parameter."""
+    return act in AF_ARGS_EDITABLE
+
+
+def format_af_args(values):
+    """Format AF args as a comma-separated string for UI/CLI display."""
+    return ", ".join(format(v, ".6g") for v in values)
+
+
+def parse_af_args_text(text, act, neurons, label):
+    """Parse a comma-separated AF args string for one layer."""
+    raw = str(text).strip()
+    if not raw or raw.lower() == "default":
+        return default_af_args(act, neurons)
+    parts = [p for p in raw.replace(";", ",").split(",") if p.strip()]
+    if not parts:
+        raise ValueError(f"{label}: AF args must list at least one number.")
+    values = []
+    for part in parts:
+        try:
+            value = float(part.strip())
+        except ValueError as exc:
+            raise ValueError(f"{label}: AF args must be numbers.") from exc
+        if not math.isfinite(value):
+            raise ValueError(f"{label}: AF args must be finite numbers.")
+        values.append(value)
+    _validate_af_args_values(values, act, neurons, label)
+    return values
+
+
+def _validate_af_args_values(values, act, neurons, label):
+    """Validate AF args length/values for one layer."""
+    if not values:
+        raise ValueError(f"{label}: AF args must list at least one number.")
+    if act == "PRELU" and len(values) != neurons:
+        raise ValueError(
+            f"{label}: PRELU needs {neurons} AF args (one per neuron), got {len(values)}."
+        )
+    if act == "SOFTMAX" and len(values) < 2:
+        raise ValueError(f"{label}: SOFTMAX needs at least 2 AF args.")
+
+
+def normalize_af_args(af_args, activations, layers):
+    """Validate and normalize AF args for hidden/output layers."""
+    n_pages = len(activations)
+    if af_args is None:
+        return [
+            default_af_args(act, layers[i + 1]) for i, act in enumerate(activations)
+        ]
+    if not isinstance(af_args, list) or len(af_args) != n_pages:
+        raise ValueError("AF args count must match hidden+output layers.")
+    out = []
+    for i, (act, item) in enumerate(zip(activations, af_args), 1):
+        neurons = layers[i]
+        label = f"Layer {i} ({act})"
+        if not isinstance(item, list) or not item:
+            raise ValueError(f"{label}: AF args must be a non-empty list of numbers.")
+        values = []
+        for value in item:
+            number = _coerce_float(value)
+            if number is None:
+                raise ValueError(f"{label}: AF args must be finite numbers.")
+            values.append(number)
+        _validate_af_args_values(values, act, neurons, label)
+        out.append(values)
+    return out
+
+
+def parse_af_args_spec(text, activations, layers):
+    """Parse --af-args from JSON or ';'/' ,' separated layer values."""
+    raw = text.strip()
+    if raw.startswith("["):
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"--af-args is not valid JSON: {exc}") from exc
+        return normalize_af_args(data, activations, layers)
+    segments = raw.split(";")
+    if len(segments) != len(activations):
+        raise ValueError(
+            f"--af-args needs {len(activations)} layer entries separated by ';'."
+        )
+    values = []
+    for i, (seg, act) in enumerate(zip(segments, activations), 1):
+        neurons = layers[i]
+        values.append(parse_af_args_text(seg, act, neurons, f"Layer {i} ({act})"))
+    return values
+
+
+def estimate_float_bytes(layers, af_args=None):
     """Estimate static float storage used by the layout."""
     total = layers[0] + layers[-1]
     for i in range(1, len(layers)):
         n, prev = layers[i], layers[i - 1]
         total += 2 * n * (prev + 1)
         total += 4 * n
+        if af_args is not None and i - 1 < len(af_args):
+            total += len(af_args[i - 1])
+        else:
+            # conservative default; PRELU is the large case
+            total += n
     return total * 4
 
 
 def validate_setup(
-    layers, activations, learning_rates, momentums, loss_type, lr_bases=None
+    layers,
+    activations,
+    learning_rates,
+    momentums,
+    loss_type,
+    lr_bases=None,
+    af_args=None,
 ):
     """Validate layout parameters and return non-fatal warnings."""
     warnings = []
@@ -307,13 +419,15 @@ def validate_setup(
             raise ValueError("Momentum must be finite and in [0, 1).")
     if loss_type not in ("LOSS_MSE", "LOSS_CROSS_ENTROPY"):
         raise ValueError("loss must be LOSS_MSE or LOSS_CROSS_ENTROPY.")
+    if af_args is not None:
+        normalize_af_args(af_args, activations, layers)
     if activations[-1] == "SOFTMAX" and loss_type != "LOSS_CROSS_ENTROPY":
         warnings.append("SOFTMAX output usually pairs with LOSS_CROSS_ENTROPY.")
     if loss_type == "LOSS_CROSS_ENTROPY" and activations[-1] != "SOFTMAX":
         warnings.append("LOSS_CROSS_ENTROPY is intended for a SOFTMAX output layer.")
     if "SOFTMAX" in activations[:-1]:
         warnings.append("SOFTMAX is normally used only on the output layer.")
-    size = estimate_float_bytes(layers)
+    size = estimate_float_bytes(layers, af_args)
     if size > LARGE_LAYOUT_WARN_BYTES:
         warnings.append(
             f"Layout declares about {size / (1024 * 1024):.1f} MiB of static "
@@ -325,11 +439,14 @@ def validate_setup(
 # ------------------------------------------------------------------------------
 # Code generation
 # ------------------------------------------------------------------------------
-def generate_data_arrays(layers, activations, learning_rates, momentums, lr_bases=None):
+def generate_data_arrays(
+    layers, activations, learning_rates, momentums, lr_bases=None, af_args=None
+):
     """Generate C data-array declarations for the MLP layout."""
     n_layers = len(layers)
     if lr_bases is None:
         lr_bases = learning_rates
+    af_args = normalize_af_args(af_args, activations, layers)
     lines = []
     for i in range(n_layers):
         lname = f"L{i:02d}"
@@ -342,11 +459,9 @@ def generate_data_arrays(layers, activations, learning_rates, momentums, lr_base
             lr = learning_rates[i - 1]
             lr_base = lr_bases[i - 1]
             mom = momentums[i - 1]
-            if act == "PRELU":
-                af_args_len = layers[i]
-                af_args_init = "{" + ", ".join(["0.01f"] * af_args_len) + "}"
-            else:
-                af_args_init, af_args_len = AF_ARGS_INIT.get(act, ("{0.0f}", 1))
+            args = af_args[i - 1]
+            af_args_len = len(args)
+            af_args_init = "{" + ", ".join(f"{v:.9g}f" for v in args) + "}"
             lines.append(
                 f"// layer {i}: {'output' if i == n_layers - 1 else 'hidden'} layer"
             )
@@ -456,6 +571,7 @@ def render_files(
     lr_multiplier=1.0,
     date=None,
     lr_bases=None,
+    af_args=None,
 ):
     """Render the generated mlp_layout.h and mlp_layout.c contents."""
     n_pages = len(layers) - 1
@@ -463,6 +579,7 @@ def render_files(
         date = datetime.datetime.now().strftime("%B, %Y")
     if lr_bases is None:
         lr_bases = learning_rates
+    af_args = normalize_af_args(af_args, activations, layers)
     header = HEADER_H.format(
         date=date,
         n_pages=n_pages,
@@ -480,6 +597,7 @@ def render_files(
             learning_rates,
             momentums,
             lr_bases,
+            af_args,
         ),
         n_pages=n_pages,
         body=generate_linking_body(layers),
@@ -720,6 +838,29 @@ def layout_from_dict(data):
             "a number >= 0",
         )
     )
+    raw_af_args = data.get("af_args")
+    if raw_af_args is None:
+        af_args = [
+            default_af_args(act, layers[i + 1]) for i, act in enumerate(activations)
+        ]
+    else:
+        if not isinstance(raw_af_args, list) or len(raw_af_args) != n_pages:
+            raise ValueError(
+                f'"af_args" must list {n_pages} entries (hidden layers, then output).'
+            )
+        af_args = []
+        for i, (act, item) in enumerate(zip(activations, raw_af_args), 1):
+            label = f'"af_args" layer {i} ({act})'
+            if not isinstance(item, list) or not item:
+                raise ValueError(f"{label} must be a non-empty list of numbers.")
+            values = []
+            for value in item:
+                number = _json_float(value)
+                if number is None:
+                    raise ValueError(f"{label} must contain only finite numbers.")
+                values.append(number)
+            _validate_af_args_values(values, act, layers[i], label)
+            af_args.append(values)
     loss = data.get("loss")
     if isinstance(loss, str) and loss.strip().lower() == "auto":
         loss = None
@@ -742,6 +883,7 @@ def layout_from_dict(data):
         "learning_rates": learning_rates,
         "momentums": momentums,
         "lr_bases": lr_bases,
+        "af_args": af_args,
     }
 
 
@@ -755,10 +897,12 @@ def layout_to_dict(
     lr_decay=1.0,
     lr_multiplier=1.0,
     lr_bases=None,
+    af_args=None,
 ):
     """Build a layout dictionary from layout parameters."""
     if lr_bases is None:
         lr_bases = learning_rates
+    af_args = normalize_af_args(af_args, activations, layers)
     return {
         "type": LAYOUT_FILE_TYPE,
         "version": LAYOUT_FILE_VERSION,
@@ -771,6 +915,7 @@ def layout_to_dict(
         "learning_rates": [float(v) for v in learning_rates],
         "momentums": [float(v) for v in momentums],
         "lr_bases": [float(v) for v in lr_bases],
+        "af_args": [[float(v) for v in row] for row in af_args],
     }
 
 
@@ -891,23 +1036,26 @@ def prompt_easy(task_hint="classification"):
     )
     learning_rates = [0.01 for _ in activations]
     momentums = [0.0 for _ in activations]
+    af_args = [default_af_args(act, layers[i + 1]) for i, act in enumerate(activations)]
     print("\nProposed layout:")
     print(f"  layers:      {','.join(str(x) for x in layers)}")
     print(f"  activations: {','.join(activations)}")
     print(f"  learning:    {','.join(str(x) for x in learning_rates)}")
     print(f"  momentum:    {','.join(str(x) for x in momentums)}")
+    print("  af_args:     defaults (customize with --af-args or JSON)")
     if task == "classification" and n_outputs > 1:
         print("  note: SOFTMAX output + CROSS_ENTROPY loss is recommended.")
     else:
         print("  note: MSE loss is recommended for this setup.")
     if _ask_choice("Use this proposal?", ["y", "n"], "y") == "y":
-        return layers, activations, learning_rates, momentums, task
+        return layers, activations, learning_rates, momentums, task, af_args
     print("\nSwitching to manual setup.\n")
     layers = prompt_layers()
     activations = prompt_activations(layers, task=task)
     learning_rates = prompt_learning_rates(len(layers) - 1)
     momentums = prompt_momentums(len(layers) - 1)
-    return layers, activations, learning_rates, momentums, task
+    af_args = [default_af_args(act, layers[i + 1]) for i, act in enumerate(activations)]
+    return layers, activations, learning_rates, momentums, task, af_args
 
 
 def prompt_layers():
@@ -1275,6 +1423,7 @@ if FLET_AVAILABLE:
             self.lr_fields = {}
             self.lr_base_fields = {}
             self.mom_fields = {}
+            self.af_args_fields = {}
             self.layer_rows_column = None
             self.status_text = None
             self.network_view = None
@@ -1288,7 +1437,7 @@ if FLET_AVAILABLE:
             self.lr_mult_field = None
             self.file_picker = None
             self.left_panel = None
-            self.left_panel_width = 760
+            self.left_panel_width = 840
             self.main_row = None
             self._preview_task = None
 
@@ -1296,12 +1445,16 @@ if FLET_AVAILABLE:
         @staticmethod
         def _new_row(neurons, activation):
             """Create a default layer-row state dictionary."""
+            af_args = (
+                default_af_args(activation, neurons) if activation is not None else []
+            )
             return {
                 "neurons": str(neurons),
                 "act": activation,
                 "lr": "0.01",
                 "lr_base": "0.01",
                 "mom": "0.0",
+                "af_args": format_af_args(af_args) if af_args else "",
             }
 
         def _adopt(self, data):
@@ -1314,6 +1467,9 @@ if FLET_AVAILABLE:
             lr_bases = data.get("lr_bases")
             if lr_bases is None:
                 lr_bases = data["learning_rates"]
+            af_args = normalize_af_args(
+                data.get("af_args"), data["activations"], layers
+            )
             rows = [self._new_row(layers[0], None)]
             for i in range(1, len(layers)):
                 rows.append(
@@ -1323,6 +1479,7 @@ if FLET_AVAILABLE:
                         "lr": str(data["learning_rates"][i - 1]),
                         "lr_base": str(lr_bases[i - 1]),
                         "mom": str(data["momentums"][i - 1]),
+                        "af_args": format_af_args(af_args[i - 1]),
                     }
                 )
             self.layer_rows = rows
@@ -1334,11 +1491,11 @@ if FLET_AVAILABLE:
             self.page.theme_mode = ft.ThemeMode.DARK
             self.page.padding = 10
             try:
-                self.page.window.width = 1400
+                self.page.window.width = 1500
                 self.page.window.height = 900
                 self.page.window.update()
             except AttributeError:
-                self.page.window_width = 1400
+                self.page.window_width = 1500
                 self.page.window_height = 900
             self.file_picker = ft.FilePicker()
             self.page.services.append(self.file_picker)
@@ -1411,10 +1568,11 @@ if FLET_AVAILABLE:
                 [
                     ft.Text("Layer", width=80, color=ft.Colors.GREY_500, size=12),
                     ft.Text("Neurons", width=90, color=ft.Colors.GREY_500, size=12),
-                    ft.Text("Activation", width=180, color=ft.Colors.GREY_500, size=12),
-                    ft.Text("Learn rate", width=110, color=ft.Colors.GREY_500, size=12),
-                    ft.Text("LR base", width=110, color=ft.Colors.GREY_500, size=12),
-                    ft.Text("Momentum", width=110, color=ft.Colors.GREY_500, size=12),
+                    ft.Text("Activation", width=160, color=ft.Colors.GREY_500, size=12),
+                    ft.Text("AF args", width=160, color=ft.Colors.GREY_500, size=12),
+                    ft.Text("Learn rate", width=90, color=ft.Colors.GREY_500, size=12),
+                    ft.Text("LR base", width=90, color=ft.Colors.GREY_500, size=12),
+                    ft.Text("Momentum", width=90, color=ft.Colors.GREY_500, size=12),
                 ],
                 spacing=8,
             )
@@ -1431,7 +1589,6 @@ if FLET_AVAILABLE:
                 ],
                 spacing=6,
                 expand=True,
-                width=740,
             )
             self.left_panel = ft.Container(
                 content=ft.Row(
@@ -1661,25 +1818,36 @@ if FLET_AVAILABLE:
                 controls.append(
                     ft.Container(
                         ft.Text("none", italic=True, color=ft.Colors.GREY_500, size=12),
-                        width=180,
+                        width=160,
                     )
                 )
-                controls.append(ft.Container(width=110))
-                controls.append(ft.Container(width=110))
-                controls.append(ft.Container(width=110))
+                controls.append(ft.Container(width=160))
+                controls.append(ft.Container(width=90))
+                controls.append(ft.Container(width=90))
+                controls.append(ft.Container(width=90))
             else:
                 dd = make_dropdown(
                     value=row["act"],
-                    width=180,
+                    width=160,
                     options=[ft.dropdown.Option(a) for a in ACTIVATION_FUNCTIONS],
                     on_select=lambda e, idx=i: self._on_activation_change(idx, e),
                     text_size=12,
                     content_padding=8,
                 )
                 self.act_dropdowns[i] = dd
+                af_enabled = af_args_editable(row["act"])
+                af_field = make_text_field(
+                    value=row["af_args"],
+                    width=160,
+                    on_change=lambda e, idx=i: self._on_af_args_change(idx, e),
+                    content_padding=8,
+                    text_size=12,
+                    disabled=not af_enabled,
+                )
+                self.af_args_fields[i] = af_field
                 lr_field = make_text_field(
                     value=row["lr"],
-                    width=110,
+                    width=90,
                     on_change=lambda e, idx=i: self._on_lr_change(idx, e),
                     content_padding=8,
                     text_size=12,
@@ -1687,7 +1855,7 @@ if FLET_AVAILABLE:
                 self.lr_fields[i] = lr_field
                 lr_base_field = make_text_field(
                     value=row["lr_base"],
-                    width=110,
+                    width=90,
                     on_change=lambda e, idx=i: self._on_lr_base_change(idx, e),
                     content_padding=8,
                     text_size=12,
@@ -1695,13 +1863,14 @@ if FLET_AVAILABLE:
                 self.lr_base_fields[i] = lr_base_field
                 mom_field = make_text_field(
                     value=row["mom"],
-                    width=110,
+                    width=90,
                     on_change=lambda e, idx=i: self._on_mom_change(idx, e),
                     content_padding=8,
                     text_size=12,
                 )
                 self.mom_fields[i] = mom_field
                 controls.append(dd)
+                controls.append(af_field)
                 controls.append(lr_field)
                 controls.append(lr_base_field)
                 controls.append(mom_field)
@@ -1716,6 +1885,7 @@ if FLET_AVAILABLE:
             self.lr_fields = {}
             self.lr_base_fields = {}
             self.mom_fields = {}
+            self.af_args_fields = {}
             controls = [self._make_layer_row(i) for i in range(len(self.layer_rows))]
             if self.layer_rows_column is not None:
                 self.layer_rows_column.controls = controls
@@ -1738,6 +1908,9 @@ if FLET_AVAILABLE:
             for i, field in self.mom_fields.items():
                 if i < len(self.layer_rows):
                     self.layer_rows[i]["mom"] = field.value
+            for i, field in self.af_args_fields.items():
+                if i < len(self.layer_rows):
+                    self.layer_rows[i]["af_args"] = field.value
 
         # ---- field change handlers -------------------------------------------
         def _on_task_change(self, e):
@@ -1767,13 +1940,51 @@ if FLET_AVAILABLE:
         def _on_neuron_change(self, i, e):
             """Handle neuron-count input changes for a layer."""
             if i < len(self.layer_rows):
-                self.layer_rows[i]["neurons"] = e.control.value
+                row = self.layer_rows[i]
+                old_neurons = _to_int(row["neurons"]) or 1
+                row["neurons"] = e.control.value
+                new_neurons = _to_int(e.control.value)
+                act = row["act"]
+                if act and new_neurons and new_neurons > 0:
+                    old_default = format_af_args(default_af_args(act, old_neurons))
+                    if row.get("af_args", "") == old_default or not af_args_editable(
+                        act
+                    ):
+                        row["af_args"] = format_af_args(
+                            default_af_args(act, new_neurons)
+                        )
+                        field = self.af_args_fields.get(i)
+                        if field is not None:
+                            field.value = row["af_args"]
             self._schedule_preview()
 
         def _on_activation_change(self, i, e):
             """Handle activation selection changes for a layer."""
             if i < len(self.layer_rows) and isinstance(e.control.value, str):
-                self.layer_rows[i]["act"] = e.control.value
+                row = self.layer_rows[i]
+                old_act = row["act"]
+                old_neurons = _to_int(row["neurons"]) or 1
+                new_act = e.control.value
+                row["act"] = new_act
+                old_default = format_af_args(default_af_args(old_act, old_neurons))
+                if (
+                    row.get("af_args", "") == old_default
+                    or not af_args_editable(old_act)
+                    or not af_args_editable(new_act)
+                ):
+                    row["af_args"] = format_af_args(
+                        default_af_args(new_act, old_neurons)
+                    )
+                field = self.af_args_fields.get(i)
+                if field is not None:
+                    field.value = row["af_args"]
+                    field.disabled = not af_args_editable(new_act)
+            self._schedule_preview()
+
+        def _on_af_args_change(self, i, e):
+            """Handle AF args input changes for a layer."""
+            if i < len(self.layer_rows):
+                self.layer_rows[i]["af_args"] = e.control.value
             self._schedule_preview()
 
         def _on_lr_change(self, i, e):
@@ -1827,8 +2038,12 @@ if FLET_AVAILABLE:
             for row, size in zip(self.layer_rows[1:-1], sizes):
                 row["neurons"] = str(size)
                 row["act"] = HIDDEN_DEFAULT
+                row["af_args"] = format_af_args(default_af_args(HIDDEN_DEFAULT, size))
             self.layer_rows[-1]["act"] = default_output_activation(
                 self.task_name, n_out
+            )
+            self.layer_rows[-1]["af_args"] = format_af_args(
+                default_af_args(self.layer_rows[-1]["act"], n_out)
             )
             self._rebuild_layer_rows()
             self._schedule_preview()
@@ -1881,7 +2096,7 @@ if FLET_AVAILABLE:
             weights = sum(
                 layers[i] * (layers[i - 1] + 1) for i in range(1, len(layers))
             )
-            kib = estimate_float_bytes(layers) / 1024
+            kib = estimate_float_bytes(layers, params["af_args"]) / 1024
             origin = "chosen by you" if self.loss_choice != "auto" else "recommended"
             lines = [
                 "✔ Ready: use Generate, Open, or Save buttons below.",
@@ -1905,6 +2120,7 @@ if FLET_AVAILABLE:
                 params["lr_decay"],
                 params["lr_multiplier"],
                 lr_bases=params["lr_bases"],
+                af_args=params["af_args"],
             )
             h_text = clang_format_text(header, MLP_HEADER_NAME)
             c_text = clang_format_text(source, MLP_SOURCE_NAME)
@@ -1919,7 +2135,8 @@ if FLET_AVAILABLE:
             """Collect and validate UI values into layout parameters."""
             errors = []
             last = len(self.layer_rows) - 1
-            layers, activations, learning_rates, momentums, lr_bases = (
+            layers, activations, learning_rates, momentums, lr_bases, af_args = (
+                [],
                 [],
                 [],
                 [],
@@ -1937,7 +2154,15 @@ if FLET_AVAILABLE:
                 layers.append(n)
                 if i == 0:
                     continue
-                activations.append(row["act"])
+                act = row["act"]
+                activations.append(act)
+                try:
+                    af_args.append(
+                        parse_af_args_text(row.get("af_args", ""), act, n, name)
+                    )
+                except ValueError as exc:
+                    errors.append(str(exc))
+                    af_args.append(default_af_args(act, n))
                 lr = _to_float(row["lr"])
                 if lr is None or lr < 0:
                     errors.append(f"{name}: learning rate must be a number >= 0.")
@@ -1978,6 +2203,7 @@ if FLET_AVAILABLE:
                     momentums,
                     loss,
                     lr_bases,
+                    af_args,
                 )
             except ValueError as exc:
                 return None, [str(exc)]
@@ -1987,6 +2213,7 @@ if FLET_AVAILABLE:
                 "learning_rates": learning_rates,
                 "momentums": momentums,
                 "lr_bases": lr_bases,
+                "af_args": af_args,
                 "loss": loss,
                 "lr_decay": lr_decay,
                 "lr_multiplier": lr_multiplier,
@@ -2187,6 +2414,7 @@ if FLET_AVAILABLE:
                 params["lr_decay"],
                 params["lr_multiplier"],
                 lr_bases=params["lr_bases"],
+                af_args=params["af_args"],
             )
             try:
                 os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
@@ -2235,6 +2463,7 @@ if FLET_AVAILABLE:
                     params["lr_decay"],
                     params["lr_multiplier"],
                     lr_bases=params["lr_bases"],
+                    af_args=params["af_args"],
                 )
                 messages = write_outputs(outdir, header, source, overwrite=overwrite)
             except OSError as exc:
@@ -2335,17 +2564,22 @@ def _resize_pages(values, count, default):
 def _default_layout(layers, task):
     """Build a layout dictionary with default per-layer values."""
     count = len(layers) - 1
+    activations = [HIDDEN_DEFAULT] * (count - 1) + [
+        default_output_activation(task, layers[-1])
+    ]
     return {
         "task": task,
         "loss": None,
         "lr_decay": 1.0,
         "lr_multiplier": 1.0,
         "layers": list(layers),
-        "activations": [HIDDEN_DEFAULT] * (count - 1)
-        + [default_output_activation(task, layers[-1])],
+        "activations": activations,
         "learning_rates": [0.01] * count,
         "momentums": [0.0] * count,
         "lr_bases": [0.01] * count,
+        "af_args": [
+            default_af_args(act, layers[i + 1]) for i, act in enumerate(activations)
+        ],
     }
 
 
@@ -2362,9 +2596,19 @@ def _apply_overrides(data, args, parser):
             data["lr_bases"] = _resize_pages(data["lr_bases"], count, 0.01)
             data["momentums"] = _resize_pages(data["momentums"], count, 0.0)
         data["layers"] = layers
+        if args.af_args is None:
+            data["af_args"] = [
+                default_af_args(act, layers[i + 1])
+                for i, act in enumerate(data["activations"])
+            ]
     count = len(data["layers"]) - 1
     if args.activations is not None:
         data["activations"] = _csv_activations(parser, args.activations, count)
+        if args.af_args is None:
+            data["af_args"] = [
+                default_af_args(act, data["layers"][i + 1])
+                for i, act in enumerate(data["activations"])
+            ]
     if args.learning_rates is not None:
         data["learning_rates"] = _per_layer_list(
             parser, args.learning_rates, "--learning-rates", count
@@ -2377,6 +2621,16 @@ def _apply_overrides(data, args, parser):
         data["momentums"] = _per_layer_list(
             parser, args.momentums, "--momentums", count
         )
+    if args.af_args is not None:
+        try:
+            data["af_args"] = parse_af_args_spec(
+                args.af_args, data["activations"], data["layers"]
+            )
+        except ValueError as exc:
+            parser.error(str(exc))
+    data["af_args"] = normalize_af_args(
+        data.get("af_args"), data["activations"], data["layers"]
+    )
     if args.task is not None:
         data["task"] = args.task
     if args.loss is not None:
@@ -2397,6 +2651,11 @@ def _apply_suggest(data, args):
     if args.activations is None:
         data["activations"] = [HIDDEN_DEFAULT] * (count - 1) + [
             default_output_activation(data["task"], layers[-1])
+        ]
+    if args.af_args is None:
+        data["af_args"] = [
+            default_af_args(act, data["layers"][i + 1])
+            for i, act in enumerate(data["activations"])
         ]
     return data
 
@@ -2426,6 +2685,14 @@ def main():
     parser.add_argument(
         "--momentums",
         help="Momentums for hidden+output layers, comma-separated (0 to <1)",
+    )
+    parser.add_argument(
+        "--af-args",
+        help=(
+            "Activation args per layer. JSON list of lists (e.g. '[[0.2],[0.0,0.0]]') "
+            "or ';'-separated layers with ',' values (e.g. '0.2;0.0,0.0'). "
+            "Use 'default' for a layer default (e.g. 'default;0.0,0.0')."
+        ),
     )
     parser.add_argument(
         "--loss",
@@ -2543,8 +2810,11 @@ def main():
             learning_rates = prompt_learning_rates(len(layers) - 1)
             momentums = prompt_momentums(len(layers) - 1)
             task = args.task
+            af_args = [
+                default_af_args(act, layers[i + 1]) for i, act in enumerate(activations)
+            ]
         else:
-            layers, activations, learning_rates, momentums, task = prompt_easy(
+            layers, activations, learning_rates, momentums, task, af_args = prompt_easy(
                 args.task
             )
         params = {
@@ -2557,11 +2827,22 @@ def main():
             "learning_rates": learning_rates,
             "momentums": momentums,
             "lr_bases": list(learning_rates),
+            "af_args": af_args,
         }
         if args.lr_bases is not None:
             params["lr_bases"] = _per_layer_list(
                 parser, args.lr_bases, "--lr-bases", len(layers) - 1
             )
+        if args.af_args is not None:
+            try:
+                params["af_args"] = parse_af_args_spec(
+                    args.af_args, params["activations"], params["layers"]
+                )
+            except ValueError as exc:
+                parser.error(str(exc))
+    params["af_args"] = normalize_af_args(
+        params.get("af_args"), params["activations"], params["layers"]
+    )
     loss_type = recommend_loss(params["activations"], params["task"], params["loss"])
     try:
         warnings = validate_setup(
@@ -2571,6 +2852,7 @@ def main():
             params["momentums"],
             loss_type,
             params["lr_bases"],
+            params["af_args"],
         )
     except ValueError as exc:
         parser.error(str(exc))
@@ -2590,6 +2872,7 @@ def main():
                     params["lr_decay"],
                     params["lr_multiplier"],
                     lr_bases=params["lr_bases"],
+                    af_args=params["af_args"],
                 ),
             )
         except OSError as exc:
@@ -2604,6 +2887,7 @@ def main():
         params["lr_decay"],
         params["lr_multiplier"],
         lr_bases=params["lr_bases"],
+        af_args=params["af_args"],
     )
     for message in write_outputs(
         args.output_dir, header, source, overwrite=args.overwrite
