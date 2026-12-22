@@ -572,6 +572,11 @@ def render_files(
     af_args=None,
 ):
     """Render the generated mlp_layout.h and mlp_layout.c contents."""
+    valid_losses = {"LOSS_MSE", "LOSS_CROSS_ENTROPY"}
+    if loss_type not in valid_losses:
+        raise ValueError(
+            f"loss_type must be one of {sorted(valid_losses)}; got {loss_type!r}."
+        )
     n_pages = len(layers) - 1
     if date is None:
         date = datetime.datetime.now().strftime("%B, %Y")
@@ -1463,6 +1468,7 @@ if FLET_AVAILABLE:
 
         def _adopt(self, data):
             """Load layout data into the UI state."""
+            check_ui_limits(data)
             self.task_name = data["task"]
             self.loss_choice = data["loss"] or "auto"
             self.lr_decay_text = str(data["lr_decay"])
@@ -1494,7 +1500,6 @@ if FLET_AVAILABLE:
             theme = ft.Theme(color_scheme_seed=ft.Colors.INDIGO)
             self.page.theme = theme
             self.page.dark_theme = theme
-            self._apply_theme()
 
         def _toggle_theme_mode(self, _e=None):
             """Toggle light/dark theme mode."""

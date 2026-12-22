@@ -1144,6 +1144,11 @@ def render_files(
     date=None,
 ):
     """Return the complete cnn_layout.h and cnn_layout.c text."""
+    valid_losses = {"LOSS_MSE", "LOSS_CROSS_ENTROPY"}
+    if loss_type not in valid_losses:
+        raise ValueError(
+            f"loss_type must be one of {sorted(valid_losses)}; got {loss_type!r}."
+        )
     date = date or datetime.datetime.now().strftime("%B, %Y")
     input_len = input_shape[0] * input_shape[1] * input_shape[2]
     output_len = dense[-1]["neurons"]
@@ -1894,10 +1899,13 @@ def _coerce_positive_int(value):
     if isinstance(value, bool):
         return None
     try:
-        number = int(value)
-    except (TypeError, ValueError):
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
         return None
-    return number if number > 0 and number == value else None
+    if not math.isfinite(number) or number <= 0:
+        return None
+    rounded = int(number)
+    return rounded if rounded == number else None
 
 
 def _to_float(text):
@@ -2358,8 +2366,11 @@ if FLET_AVAILABLE:
 
         def _adopt(self, data):
             """Load layout data into the UI state."""
+            check_ui_limits(data)
             channels, height, width = data["input_shape"]
             self.image_type = "grayscale" if channels == 1 else "color"
+            if self.image_type_dd is not None:
+                self.image_type_dd.value = self.image_type
             self.image_h = str(height)
             self.image_w = str(width)
             self.stages = self._stage_rows_from_specs(data["cnn_stages"])
@@ -2412,7 +2423,6 @@ if FLET_AVAILABLE:
             theme = ft.Theme(color_scheme_seed=ft.Colors.INDIGO)
             self.page.theme = theme
             self.page.dark_theme = theme
-            self._apply_theme()
 
         def _toggle_theme_mode(self, _e=None):
             """Toggle light/dark theme mode."""
@@ -2657,7 +2667,6 @@ if FLET_AVAILABLE:
                 ],
                 spacing=6,
                 expand=True,
-                width=840,
             )
             self.left_panel = ft.Container(
                 content=ft.Row(
