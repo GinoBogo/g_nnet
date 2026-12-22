@@ -1,4 +1,4 @@
 # Needed only for the interactive terminal UI (run generate_mlp_layout.py or
 # generate_cnn_layout.py without a mode flag). The command-line options, --cli
 # text wizards, and --manual work without it.
-flet>=0.20
+flet>=1.0,<2

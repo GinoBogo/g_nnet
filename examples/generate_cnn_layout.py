@@ -3,7 +3,7 @@
 # /// script
 # requires-python = ">=3.9"
 # dependencies = [
-#     "flet>=0.20",
+#     "flet>=1.0,<2",
 # ]
 # ///
 
@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import datetime
 import json
 import math
@@ -526,12 +527,16 @@ def build_plan(
                 af_args = default_af_args(af, 1)
             else:
                 if not isinstance(raw_af_args, list) or not raw_af_args:
-                    raise ValueError(f"{name}: af_args must be a non-empty list of numbers.")
+                    raise ValueError(
+                        f"{name}: af_args must be a non-empty list of numbers."
+                    )
                 af_args = []
                 for value in raw_af_args:
                     number = _coerce_float(value)
                     if number is None:
-                        raise ValueError(f"{name}: af_args must contain only finite numbers.")
+                        raise ValueError(
+                            f"{name}: af_args must contain only finite numbers."
+                        )
                     af_args.append(number)
                 _validate_af_args_values(af_args, af, 1, f"{name} af_args ({af})")
             af_args_init = "{" + ", ".join(f"{v:.9g}f" for v in af_args) + "}"
@@ -1456,14 +1461,18 @@ def _stage_from_json(
             af_args = default_af_args(af, 1)
         else:
             if not isinstance(raw_af_args, list) or not raw_af_args:
-                raise ValueError(f'{label}: "af_args" must be a non-empty list of numbers.')
+                raise ValueError(
+                    f'{label}: "af_args" must be a non-empty list of numbers.'
+                )
             af_args = []
             for value in raw_af_args:
                 number = _json_float(value)
                 if number is None:
-                    raise ValueError(f'{label}: "af_args" must contain only finite numbers.')
+                    raise ValueError(
+                        f'{label}: "af_args" must contain only finite numbers.'
+                    )
                 af_args.append(number)
-            _validate_af_args_values(af_args, af, 1, f'{label} af_args ({af})')
+            _validate_af_args_values(af_args, af, 1, f"{label} af_args ({af})")
         return {
             "kind": "conv",
             "out_c": filters,
@@ -2260,9 +2269,12 @@ if FLET_AVAILABLE:
             self.lr_mult_field = None
             self.output_dir_field = None
             self.left_panel = None
-            self.left_panel_width = 900
+            self.left_panel_width = 760
             self.main_row = None
             self._preview_task = None
+            self._field_controls = {}
+            self._field_errors = {}
+            self._preview_revision = 0
 
         # ---- model helpers ---------------------------------------------------
         @staticmethod
@@ -2293,7 +2305,10 @@ if FLET_AVAILABLE:
                             ),
                             "af": str(spec["af"]).upper(),
                             "af_args": format_af_args(
-                                spec.get("af_args", default_af_args(str(spec["af"]).upper(), 1))
+                                spec.get(
+                                    "af_args",
+                                    default_af_args(str(spec["af"]).upper(), 1),
+                                )
                             ),
                             "lr": str(spec["lr"]),
                             "lr_base": (
@@ -2392,6 +2407,22 @@ if FLET_AVAILABLE:
             }
 
         # ---- build -----------------------------------------------------------
+        def _apply_theme(self):
+            """Apply a consistent Flet theme (UI-only)."""
+            theme = ft.Theme(color_scheme_seed=ft.Colors.INDIGO)
+            self.page.theme = theme
+            self.page.dark_theme = theme
+            self._apply_theme()
+
+        def _toggle_theme_mode(self, _e=None):
+            """Toggle light/dark theme mode."""
+            self.page.theme_mode = (
+                ft.ThemeMode.LIGHT
+                if self.page.theme_mode == ft.ThemeMode.DARK
+                else ft.ThemeMode.DARK
+            )
+            self._safe_update()
+
         def build(self):
             """Build and attach the Flet UI controls."""
             self.page.title = "CNN layout generator"
@@ -2406,16 +2437,51 @@ if FLET_AVAILABLE:
                 self.page.window_height = 900
             self.file_picker = ft.FilePicker()
             self.page.services.append(self.file_picker)
-            header = ft.Column(
+            header = ft.Row(
                 [
-                    ft.Text("CNN layout generator", size=20, weight=ft.FontWeight.BOLD),
-                    ft.Text(
-                        "writes cnn_layout.h and cnn_layout.c",
-                        size=12,
-                        color=ft.Colors.GREY_500,
+                    ft.Column(
+                        [
+                            ft.Text(
+                                "CNN layout generator",
+                                size=20,
+                                weight=ft.FontWeight.BOLD,
+                            ),
+                            ft.Text(
+                                "writes cnn_layout.h and cnn_layout.c",
+                                size=12,
+                                color=ft.Colors.GREY_500,
+                            ),
+                        ],
+                        spacing=0,
+                        expand=True,
+                    ),
+                    ft.IconButton(
+                        icon=ft.Icons.DARK_MODE,
+                        tooltip="Toggle theme",
+                        on_click=self._toggle_theme_mode,
+                        style=BUTTON_CURSOR,
+                    ),
+                    ft.Button(
+                        "Open",
+                        icon=ft.Icons.FOLDER_OPEN,
+                        on_click=self._on_open_layout,
+                        style=BUTTON_CURSOR,
+                    ),
+                    ft.Button(
+                        "Save",
+                        icon=ft.Icons.SAVE,
+                        on_click=self._on_save_layout,
+                        style=BUTTON_CURSOR,
+                    ),
+                    ft.FilledButton(
+                        "Generate",
+                        icon=ft.Icons.BUILD,
+                        on_click=self._on_generate,
+                        style=BUTTON_CURSOR,
                     ),
                 ],
-                spacing=0,
+                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
             )
             cnn_color = ft.Colors.CYAN_300
             common_color = "#FF8C42"
@@ -2507,6 +2573,12 @@ if FLET_AVAILABLE:
                 label_style=ft.TextStyle(color=common_color),
                 border_color=common_color,
             )
+            self._register_field(("global", "image_h"), self.image_h_field)
+            self._register_field(("global", "image_w"), self.image_w_field)
+            self._register_field(("global", "classes"), self.classes_field)
+            self._register_field(("global", "momentum"), self.momentum_field)
+            self._register_field(("global", "lr_decay"), self.lr_decay_field)
+            self._register_field(("global", "lr_multiplier"), self.lr_mult_field)
             top_row = ft.Row(
                 [
                     self.task_dd,
@@ -2711,24 +2783,6 @@ if FLET_AVAILABLE:
                         on_click=self._on_browse,
                         style=BUTTON_CURSOR,
                     ),
-                    ft.Button(
-                        "Open",
-                        icon=ft.Icons.FOLDER,
-                        on_click=self._on_open_layout,
-                        style=BUTTON_CURSOR,
-                    ),
-                    ft.Button(
-                        "Save",
-                        icon=ft.Icons.SAVE,
-                        on_click=self._on_save_layout,
-                        style=BUTTON_CURSOR,
-                    ),
-                    ft.FilledButton(
-                        "Generate",
-                        icon=ft.Icons.BUILD,
-                        on_click=self._on_generate,
-                        style=BUTTON_CURSOR,
-                    ),
                 ],
                 spacing=8,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -2811,6 +2865,11 @@ if FLET_AVAILABLE:
             """Rebuild all CNN stage tree nodes from state."""
             if reset:
                 self.expanded_stage_indices = set()
+            self._field_controls = {
+                k: v
+                for k, v in self._field_controls.items()
+                if not (isinstance(k, tuple) and k and k[0] == "stage")
+            }
             self.stage_rows_column.controls = [
                 self._make_stage_node(i) for i in range(len(self.stages))
             ]
@@ -2821,6 +2880,11 @@ if FLET_AVAILABLE:
             """Rebuild all dense-layer tree nodes from state."""
             if reset:
                 self.expanded_dense_indices = set()
+            self._field_controls = {
+                k: v
+                for k, v in self._field_controls.items()
+                if not (isinstance(k, tuple) and k and k[0] == "dense")
+            }
             self.dense_rows_column.controls = [
                 self._make_dense_node(i) for i in range(len(self.dense_rows))
             ]
@@ -2943,6 +3007,7 @@ if FLET_AVAILABLE:
                         idx, "out_c", e.control.value
                     ),
                 )
+                self._register_field(("stage", i, "out_c"), out_field)
                 k_dd = make_dropdown(
                     label="Kernel",
                     value=row["k"],
@@ -2959,6 +3024,7 @@ if FLET_AVAILABLE:
                         idx, "k", e.control.value
                     ),
                 )
+                self._register_field(("stage", i, "k"), k_dd)
                 s_dd = make_dropdown(
                     label="Stride",
                     value=row["s"],
@@ -2974,6 +3040,7 @@ if FLET_AVAILABLE:
                         idx, "s", e.control.value
                     ),
                 )
+                self._register_field(("stage", i, "s"), s_dd)
                 p_dd = make_dropdown(
                     label="Padding",
                     value=row["p"],
@@ -2990,6 +3057,7 @@ if FLET_AVAILABLE:
                         idx, "p", e.control.value
                     ),
                 )
+                self._register_field(("stage", i, "p"), p_dd)
                 af_dd = make_dropdown(
                     label="Activation",
                     value=row["af"],
@@ -3003,6 +3071,7 @@ if FLET_AVAILABLE:
                         idx, "af", e.control.value
                     ),
                 )
+                self._register_field(("stage", i, "af"), af_dd)
                 af_args_field = make_text_field(
                     label="AF args",
                     value=row.get("af_args", ""),
@@ -3017,6 +3086,7 @@ if FLET_AVAILABLE:
                         idx, "af_args", e.control.value
                     ),
                 )
+                self._register_field(("stage", i, "af_args"), af_args_field)
                 lr_field = make_text_field(
                     label="LR",
                     value=row["lr"],
@@ -3029,6 +3099,7 @@ if FLET_AVAILABLE:
                         idx, "lr", e.control.value
                     ),
                 )
+                self._register_field(("stage", i, "lr"), lr_field)
                 lr_base_field = make_text_field(
                     label="LR base",
                     value=row.get("lr_base", ""),
@@ -3042,6 +3113,7 @@ if FLET_AVAILABLE:
                         idx, "lr_base", e.control.value
                     ),
                 )
+                self._register_field(("stage", i, "lr_base"), lr_base_field)
                 momentum_field = make_text_field(
                     label="Momentum",
                     value=row.get("momentum", ""),
@@ -3055,6 +3127,7 @@ if FLET_AVAILABLE:
                         idx, "momentum", e.control.value
                     ),
                 )
+                self._register_field(("stage", i, "momentum"), momentum_field)
                 lr_decay_field = make_text_field(
                     label="LR decay",
                     value=row.get("lr_decay", ""),
@@ -3068,6 +3141,7 @@ if FLET_AVAILABLE:
                         idx, "lr_decay", e.control.value
                     ),
                 )
+                self._register_field(("stage", i, "lr_decay"), lr_decay_field)
                 lr_mult_field = make_text_field(
                     label="LR multiplier",
                     value=row.get("lr_multiplier", ""),
@@ -3081,6 +3155,7 @@ if FLET_AVAILABLE:
                         idx, "lr_multiplier", e.control.value
                     ),
                 )
+                self._register_field(("stage", i, "lr_multiplier"), lr_mult_field)
                 expanded = i in self.expanded_stage_indices
                 children = []
                 if expanded:
@@ -3133,6 +3208,7 @@ if FLET_AVAILABLE:
                         idx, "k", e.control.value
                     ),
                 )
+                self._register_field(("stage", i, "k"), k_dd)
                 s_dd = make_dropdown(
                     label="Stride",
                     value=row["s"],
@@ -3148,6 +3224,7 @@ if FLET_AVAILABLE:
                         idx, "s", e.control.value
                     ),
                 )
+                self._register_field(("stage", i, "s"), s_dd)
                 expanded = i in self.expanded_stage_indices
                 children = []
                 if expanded:
@@ -3189,6 +3266,7 @@ if FLET_AVAILABLE:
                     idx, e.control.value
                 ),
             )
+            self._register_field(("dense", i, "neurons"), neurons)
             act = make_dropdown(
                 label="Activation",
                 value=row["act"],
@@ -3200,6 +3278,7 @@ if FLET_AVAILABLE:
                 border_color=dense_color,
                 on_select=lambda e, idx=i: self._set_dense_act(idx, e.control.value),
             )
+            self._register_field(("dense", i, "act"), act)
             af_args = make_text_field(
                 label="AF args",
                 value=row.get("af_args", ""),
@@ -3214,6 +3293,7 @@ if FLET_AVAILABLE:
                     idx, "af_args", e.control.value
                 ),
             )
+            self._register_field(("dense", i, "af_args"), af_args)
             lr = make_text_field(
                 label="LR",
                 value=row["lr"],
@@ -3224,6 +3304,7 @@ if FLET_AVAILABLE:
                 border_color=dense_color,
                 on_change=lambda e, idx=i: self._set_dense(idx, "lr", e.control.value),
             )
+            self._register_field(("dense", i, "lr"), lr)
             momentum = make_text_field(
                 label="Momentum",
                 value=row.get("momentum", ""),
@@ -3237,6 +3318,7 @@ if FLET_AVAILABLE:
                     idx, "momentum", e.control.value
                 ),
             )
+            self._register_field(("dense", i, "momentum"), momentum)
             lr_base = make_text_field(
                 label="LR base",
                 value=row.get("lr_base", ""),
@@ -3250,6 +3332,7 @@ if FLET_AVAILABLE:
                     idx, "lr_base", e.control.value
                 ),
             )
+            self._register_field(("dense", i, "lr_base"), lr_base)
             expanded = i in self.expanded_dense_indices
             children = []
             if expanded:
@@ -3347,7 +3430,11 @@ if FLET_AVAILABLE:
                 old_default = format_af_args(default_af_args(act, old_neurons))
                 if row.get("af_args", "") == old_default or not af_args_editable(act):
                     row["af_args"] = format_af_args(default_af_args(act, new_neurons))
-            self._rebuild_dense_nodes()
+                    af_field = self._field_controls.get(("dense", i, "af_args"))
+                    if af_field is not None:
+                        af_field.value = row["af_args"]
+                        with contextlib.suppress(Exception):
+                            af_field.update()
             self._schedule_preview()
 
         def _set_dense_act(self, i, value):
@@ -3416,10 +3503,42 @@ if FLET_AVAILABLE:
             self._rebuild_dense_nodes(reset=True)
             self._schedule_preview()
 
+        # ---- field errors ----------------------------------------------------
+        def _register_field(self, key, control):
+            """Register a control for field-level validation feedback."""
+            self._field_controls[key] = control
+
+        def _clear_field_errors(self):
+            """Clear validation error markers from registered controls."""
+            for control in self._field_controls.values():
+                if hasattr(control, "error_text"):
+                    control.error_text = None
+                if hasattr(control, "error"):
+                    control.error = None
+            self._field_errors = {}
+
+        def _set_field_error(self, key, message):
+            """Record and show a validation error for a registered control."""
+            self._field_errors[key] = message
+            control = self._field_controls.get(key)
+            if control is None:
+                return
+            if hasattr(control, "error_text"):
+                control.error_text = message
+            if hasattr(control, "error"):
+                control.error = message
+
         # ---- validation / preview --------------------------------------------
         def collect(self):
             """Collect and validate UI values into a build plan."""
+            self._clear_field_errors()
             errors = []
+
+            def add_error(key, message):
+                errors.append(message)
+                if key is not None:
+                    self._set_field_error(key, message)
+
             image_type = (
                 self.image_type_dd.value if self.image_type_dd else self.image_type
             )
@@ -3435,16 +3554,19 @@ if FLET_AVAILABLE:
                 self.classes_field.value if self.classes_field else self.classes_text
             )
             if h is None or not 4 <= h <= MAX_IMAGE_DIM:
-                errors.append(
-                    f"Image height must be a whole number from 4 to {MAX_IMAGE_DIM}."
+                add_error(
+                    ("global", "image_h"),
+                    f"Image height must be a whole number from 4 to {MAX_IMAGE_DIM}.",
                 )
             if w is None or not 4 <= w <= MAX_IMAGE_DIM:
-                errors.append(
-                    f"Image width must be a whole number from 4 to {MAX_IMAGE_DIM}."
+                add_error(
+                    ("global", "image_w"),
+                    f"Image width must be a whole number from 4 to {MAX_IMAGE_DIM}.",
                 )
             if n_classes is None or not 2 <= n_classes <= MAX_CLASSES:
-                errors.append(
-                    f"Classes must be a whole number from 2 to {MAX_CLASSES}."
+                add_error(
+                    ("global", "classes"),
+                    f"Classes must be a whole number from 2 to {MAX_CLASSES}.",
                 )
             momentum = _to_float(
                 self.momentum_field.value if self.momentum_field else self.momentum_text
@@ -3456,40 +3578,49 @@ if FLET_AVAILABLE:
                 self.lr_mult_field.value if self.lr_mult_field else self.lr_mult_text
             )
             if momentum is None or not 0 <= momentum < 1:
-                errors.append(
-                    "Momentum must be a number from 0 up to (not including) 1."
+                add_error(
+                    ("global", "momentum"),
+                    "Momentum must be a number from 0 up to (not including) 1.",
                 )
                 momentum = 0.0
             if lr_decay is None or lr_decay <= 0:
-                errors.append("LR decay must be a number greater than 0.")
+                add_error(
+                    ("global", "lr_decay"), "LR decay must be a number greater than 0."
+                )
                 lr_decay = 1.0
             if lr_multiplier is None or lr_multiplier <= 0:
-                errors.append("LR multiplier must be a number greater than 0.")
+                add_error(
+                    ("global", "lr_multiplier"),
+                    "LR multiplier must be a number greater than 0.",
+                )
                 lr_multiplier = 1.0
             c_in = 1 if image_type == "grayscale" else 3
             input_shape = (c_in, h or 8, w or 8)
             stages_spec = []
             conv_n = pool_n = 0
-            for row in self.stages:
+            for stage_i, row in enumerate(self.stages):
                 k = _parse_pair(row.get("k", ""))
                 s = _parse_pair(row.get("s", ""))
                 if row.get("kind") == "conv":
                     conv_n += 1
                     label = f"Conv stage {conv_n}"
                     if k is None or min(k) < 1:
-                        errors.append(
-                            f"{label}: kernel must be a positive pair such as 3x3."
+                        add_error(
+                            ("stage", stage_i, "k"),
+                            f"{label}: kernel must be a positive pair such as 3x3.",
                         )
                         k = (3, 3)
                     if s is None or min(s) < 1:
-                        errors.append(
-                            f"{label}: stride must be a positive pair such as 1x1."
+                        add_error(
+                            ("stage", stage_i, "s"),
+                            f"{label}: stride must be a positive pair such as 1x1.",
                         )
                         s = (1, 1)
                     out_c = _to_int(row.get("out_c"))
                     if out_c is None or not 1 <= out_c <= MAX_NEURONS:
-                        errors.append(
-                            f"{label}: filters must be a whole number from 1 to {MAX_NEURONS}."
+                        add_error(
+                            ("stage", stage_i, "out_c"),
+                            f"{label}: filters must be a whole number from 1 to {MAX_NEURONS}.",
                         )
                         out_c = 1
                     pad_mode = row.get("p", "same")
@@ -3498,16 +3629,25 @@ if FLET_AVAILABLE:
                     pad = (k[0] // 2, k[1] // 2) if pad_mode == "same" else (0, 0)
                     af = str(row.get("af", "GELU")).upper()
                     if af not in CONV_ACTIVATIONS:
-                        errors.append(f"{label}: unsupported activation {af}.")
+                        add_error(
+                            ("stage", stage_i, "af"),
+                            f"{label}: unsupported activation {af}.",
+                        )
                         af = "GELU"
                     lr = _to_float(row.get("lr"))
                     if lr is None or lr < 0:
-                        errors.append(f"{label}: learning rate must be a number >= 0.")
+                        add_error(
+                            ("stage", stage_i, "lr"),
+                            f"{label}: learning rate must be a number >= 0.",
+                        )
                         lr = 0.0
                     lr_base_text = str(row.get("lr_base", "")).strip()
                     lr_base = _to_float(lr_base_text) if lr_base_text else lr
                     if lr_base_text and (lr_base is None or lr_base < 0):
-                        errors.append(f"{label}: LR base must be a number >= 0.")
+                        add_error(
+                            ("stage", stage_i, "lr_base"),
+                            f"{label}: LR base must be a number >= 0.",
+                        )
                         lr_base = lr
                     momentum_text = str(row.get("momentum", "")).strip()
                     stage_momentum = (
@@ -3516,15 +3656,18 @@ if FLET_AVAILABLE:
                     if momentum_text and (
                         stage_momentum is None or not 0 <= stage_momentum < 1
                     ):
-                        errors.append(
-                            f"{label}: momentum must be a number from 0 up to "
-                            "(not including) 1."
+                        add_error(
+                            ("stage", stage_i, "momentum"),
+                            f"{label}: momentum must be a number from 0 up to (not including) 1.",
                         )
                         stage_momentum = momentum
                     decay_text = str(row.get("lr_decay", "")).strip()
                     stage_decay = _to_float(decay_text) if decay_text else lr_decay
                     if decay_text and (stage_decay is None or stage_decay <= 0):
-                        errors.append(f"{label}: LR decay must be a number > 0.")
+                        add_error(
+                            ("stage", stage_i, "lr_decay"),
+                            f"{label}: LR decay must be a number > 0.",
+                        )
                         stage_decay = lr_decay
                     multiplier_text = str(row.get("lr_multiplier", "")).strip()
                     stage_multiplier = (
@@ -3533,14 +3676,17 @@ if FLET_AVAILABLE:
                     if multiplier_text and (
                         stage_multiplier is None or stage_multiplier <= 0
                     ):
-                        errors.append(f"{label}: LR multiplier must be a number > 0.")
+                        add_error(
+                            ("stage", stage_i, "lr_multiplier"),
+                            f"{label}: LR multiplier must be a number > 0.",
+                        )
                         stage_multiplier = lr_multiplier
                     try:
                         af_args = parse_af_args_text(
                             row.get("af_args", ""), af, 1, f"{label} AF args"
                         )
                     except ValueError as exc:
-                        errors.append(str(exc))
+                        add_error(("stage", stage_i, "af_args"), str(exc))
                         af_args = default_af_args(af, 1)
                     stages_spec.append(
                         {
@@ -3562,19 +3708,22 @@ if FLET_AVAILABLE:
                     pool_n += 1
                     label = f"Pool stage {pool_n}"
                     if k is None or min(k) < 1:
-                        errors.append(
-                            f"{label}: kernel must be a positive pair such as 2x2."
+                        add_error(
+                            ("stage", stage_i, "k"),
+                            f"{label}: kernel must be a positive pair such as 2x2.",
                         )
                         k = (2, 2)
                     if s is None or min(s) < 1:
-                        errors.append(
-                            f"{label}: stride must be a positive pair such as 2x2."
+                        add_error(
+                            ("stage", stage_i, "s"),
+                            f"{label}: stride must be a positive pair such as 2x2.",
                         )
                         s = (2, 2)
                     stages_spec.append({"kind": "pool", "k": k, "s": s})
                 else:
-                    errors.append(
-                        "Unknown CNN stage kind; remove the row and add a new one."
+                    add_error(
+                        None,
+                        "Unknown CNN stage kind; remove the row and add a new one.",
                     )
             layers = []
             activations = []
@@ -3589,39 +3738,48 @@ if FLET_AVAILABLE:
                 )
                 neurons = _to_int(row.get("neurons"))
                 if neurons is None or not 1 <= neurons <= MAX_NEURONS:
-                    errors.append(
-                        f"{label}: neurons must be a whole number from 1 to {MAX_NEURONS}."
+                    add_error(
+                        ("dense", i, "neurons"),
+                        f"{label}: neurons must be a whole number from 1 to {MAX_NEURONS}.",
                     )
                     neurons = 1
                 af = str(row.get("act", "GELU")).upper()
                 if af not in DENSE_ACTIVATIONS:
-                    errors.append(f"{label}: unsupported activation {af}.")
+                    add_error(
+                        ("dense", i, "act"), f"{label}: unsupported activation {af}."
+                    )
                     af = "GELU"
                 lr = _to_float(row.get("lr"))
                 if lr is None or lr < 0:
-                    errors.append(f"{label}: learning rate must be a number >= 0.")
+                    add_error(
+                        ("dense", i, "lr"),
+                        f"{label}: learning rate must be a number >= 0.",
+                    )
                     lr = 0.0
                 momentum_text = str(row.get("momentum", "")).strip()
                 layer_momentum = _to_float(momentum_text) if momentum_text else momentum
                 if momentum_text and (
                     layer_momentum is None or not 0 <= layer_momentum < 1
                 ):
-                    errors.append(
-                        f"{label}: momentum must be a number from 0 up to "
-                        "(not including) 1."
+                    add_error(
+                        ("dense", i, "momentum"),
+                        f"{label}: momentum must be a number from 0 up to (not including) 1.",
                     )
                     layer_momentum = momentum
                 lr_base_text = str(row.get("lr_base", "")).strip()
                 layer_lr_base = _to_float(lr_base_text) if lr_base_text else lr
                 if lr_base_text and (layer_lr_base is None or layer_lr_base < 0):
-                    errors.append(f"{label}: LR base must be a number >= 0.")
+                    add_error(
+                        ("dense", i, "lr_base"),
+                        f"{label}: LR base must be a number >= 0.",
+                    )
                     layer_lr_base = lr
                 try:
                     af_args.append(
                         parse_af_args_text(row.get("af_args", ""), af, neurons, label)
                     )
                 except ValueError as exc:
-                    errors.append(str(exc))
+                    add_error(("dense", i, "af_args"), str(exc))
                     af_args.append(default_af_args(af, neurons))
                 layers.append(neurons)
                 activations.append(af)
@@ -3629,9 +3787,9 @@ if FLET_AVAILABLE:
                 momentums.append(layer_momentum)
                 lr_bases.append(layer_lr_base)
             if not stages_spec:
-                errors.append("Add at least one CNN stage (conv / pool).")
+                add_error(None, "Add at least one CNN stage (conv / pool).")
             if len(layers) < 1:
-                errors.append("MLP head needs at least the output layer.")
+                add_error(None, "MLP head needs at least the output layer.")
             if errors:
                 return None, errors
             feature_len = _stages_feature_len(input_shape, stages_spec)
@@ -3690,20 +3848,25 @@ if FLET_AVAILABLE:
                     self._preview_task.cancel()
                 self._preview_task = asyncio.create_task(self._delayed_preview())
             except RuntimeError:
-                self._update_preview()
+                try:
+                    asyncio.create_task(self._update_preview())
+                except RuntimeError:
+                    pass
 
         async def _delayed_preview(self):
             """Refresh the preview after a short delay."""
             try:
                 await asyncio.sleep(0.15)
-                self._update_preview()
+                await self._update_preview()
             except asyncio.CancelledError:
                 pass
 
-        def _update_preview(self):
+        async def _update_preview(self):
             """Validate state and refresh the preview panels."""
             if self.status_text is None:
                 return
+            self._preview_revision += 1
+            revision = self._preview_revision
             params, errors = self.collect()
             if errors:
                 lines = [f"✖ {msg}" for msg in errors[:6]]
@@ -3753,8 +3916,14 @@ if FLET_AVAILABLE:
                 params["lr_decay"],
                 params["lr_multiplier"],
             )
-            h_text = clang_format_text(header, CNN_HEADER_NAME)
-            c_text = clang_format_text(source, CNN_SOURCE_NAME)
+            h_text, c_text = await asyncio.to_thread(
+                lambda: (
+                    clang_format_text(header, CNN_HEADER_NAME),
+                    clang_format_text(source, CNN_SOURCE_NAME),
+                )
+            )
+            if revision != self._preview_revision:
+                return
             self.h_view.value = None
             self.h_view.spans = highlight_c_code(h_text)
             self.c_view.value = None

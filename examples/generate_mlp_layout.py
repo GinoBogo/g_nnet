@@ -3,7 +3,7 @@
 # /// script
 # requires-python = ">=3.9"
 # dependencies = [
-#     "flet>=0.20",
+#     "flet>=1.0,<2",
 # ]
 # ///
 
@@ -1435,9 +1435,12 @@ if FLET_AVAILABLE:
             self.lr_mult_field = None
             self.file_picker = None
             self.left_panel = None
-            self.left_panel_width = 840
+            self.left_panel_width = 760
             self.main_row = None
             self._preview_task = None
+            self._field_controls = {}
+            self._field_errors = {}
+            self._preview_revision = 0
 
         # ---- model helpers ---------------------------------------------------
         @staticmethod
@@ -1483,6 +1486,22 @@ if FLET_AVAILABLE:
             self.layer_rows = rows
 
         # ---- build -----------------------------------------------------------
+        def _apply_theme(self):
+            """Apply a consistent Flet theme (UI-only)."""
+            theme = ft.Theme(color_scheme_seed=ft.Colors.INDIGO)
+            self.page.theme = theme
+            self.page.dark_theme = theme
+            self._apply_theme()
+
+        def _toggle_theme_mode(self, _e=None):
+            """Toggle light/dark theme mode."""
+            self.page.theme_mode = (
+                ft.ThemeMode.LIGHT
+                if self.page.theme_mode == ft.ThemeMode.DARK
+                else ft.ThemeMode.DARK
+            )
+            self._safe_update()
+
         def build(self):
             """Build and attach the Flet UI controls."""
             self.page.title = "MLP layout generator"
@@ -1498,16 +1517,51 @@ if FLET_AVAILABLE:
             self.file_picker = ft.FilePicker()
             self.page.services.append(self.file_picker)
             # -- header --
-            header = ft.Column(
+            header = ft.Row(
                 [
-                    ft.Text("MLP layout generator", size=20, weight=ft.FontWeight.BOLD),
-                    ft.Text(
-                        "writes mlp_layout.h and mlp_layout.c",
-                        size=12,
-                        color=ft.Colors.GREY_500,
+                    ft.Column(
+                        [
+                            ft.Text(
+                                "MLP layout generator",
+                                size=20,
+                                weight=ft.FontWeight.BOLD,
+                            ),
+                            ft.Text(
+                                "writes mlp_layout.h and mlp_layout.c",
+                                size=12,
+                                color=ft.Colors.GREY_500,
+                            ),
+                        ],
+                        spacing=0,
+                        expand=True,
+                    ),
+                    ft.IconButton(
+                        icon=ft.Icons.DARK_MODE,
+                        tooltip="Toggle theme",
+                        on_click=self._toggle_theme_mode,
+                        style=BUTTON_CURSOR,
+                    ),
+                    ft.Button(
+                        "Open",
+                        icon=ft.Icons.FOLDER_OPEN,
+                        on_click=self._on_open_layout,
+                        style=BUTTON_CURSOR,
+                    ),
+                    ft.Button(
+                        "Save",
+                        icon=ft.Icons.SAVE,
+                        on_click=self._on_save_layout,
+                        style=BUTTON_CURSOR,
+                    ),
+                    ft.FilledButton(
+                        "Generate",
+                        icon=ft.Icons.BUILD,
+                        on_click=self._on_generate,
+                        style=BUTTON_CURSOR,
                     ),
                 ],
-                spacing=0,
+                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
             )
             # -- top fields --
             self.task_dropdown = make_dropdown(
@@ -1549,6 +1603,8 @@ if FLET_AVAILABLE:
                 on_change=self._on_lr_mult_change,
                 width=130,
             )
+            self._register_field(("global", "lr_decay"), self.lr_decay_field)
+            self._register_field(("global", "lr_multiplier"), self.lr_mult_field)
             top_row = ft.Row(
                 [
                     self.task_dropdown,
@@ -1761,24 +1817,6 @@ if FLET_AVAILABLE:
                         on_click=self._on_suggest,
                         style=BUTTON_CURSOR,
                     ),
-                    ft.Button(
-                        "Open",
-                        icon=ft.Icons.FOLDER,
-                        on_click=self._on_open_layout,
-                        style=BUTTON_CURSOR,
-                    ),
-                    ft.Button(
-                        "Save",
-                        icon=ft.Icons.SAVE,
-                        on_click=self._on_save_layout,
-                        style=BUTTON_CURSOR,
-                    ),
-                    ft.FilledButton(
-                        "Generate",
-                        icon=ft.Icons.BUILD,
-                        on_click=self._on_generate,
-                        style=BUTTON_CURSOR,
-                    ),
                 ],
                 spacing=8,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -1808,6 +1846,7 @@ if FLET_AVAILABLE:
                 text_size=12,
             )
             self.neuron_fields[i] = neu_field
+            self._register_field(("neuron", i), neu_field)
             controls = [
                 ft.Container(ft.Text(name, size=12), width=80),
                 neu_field,
@@ -1833,6 +1872,7 @@ if FLET_AVAILABLE:
                     content_padding=8,
                 )
                 self.act_dropdowns[i] = dd
+                self._register_field(("act", i), dd)
                 af_enabled = af_args_editable(row["act"])
                 af_field = make_text_field(
                     value=row["af_args"],
@@ -1843,6 +1883,7 @@ if FLET_AVAILABLE:
                     disabled=not af_enabled,
                 )
                 self.af_args_fields[i] = af_field
+                self._register_field(("af_args", i), af_field)
                 lr_field = make_text_field(
                     value=row["lr"],
                     width=90,
@@ -1851,6 +1892,7 @@ if FLET_AVAILABLE:
                     text_size=12,
                 )
                 self.lr_fields[i] = lr_field
+                self._register_field(("lr", i), lr_field)
                 lr_base_field = make_text_field(
                     value=row["lr_base"],
                     width=90,
@@ -1859,6 +1901,7 @@ if FLET_AVAILABLE:
                     text_size=12,
                 )
                 self.lr_base_fields[i] = lr_base_field
+                self._register_field(("lr_base", i), lr_base_field)
                 mom_field = make_text_field(
                     value=row["mom"],
                     width=90,
@@ -1867,6 +1910,7 @@ if FLET_AVAILABLE:
                     text_size=12,
                 )
                 self.mom_fields[i] = mom_field
+                self._register_field(("mom", i), mom_field)
                 controls.append(dd)
                 controls.append(af_field)
                 controls.append(lr_field)
@@ -1878,6 +1922,12 @@ if FLET_AVAILABLE:
 
         def _rebuild_layer_rows(self):
             """Rebuild all layer-row controls from state."""
+            # Keep global control registrations; row controls are re-created.
+            self._field_controls = {
+                k: v
+                for k, v in self._field_controls.items()
+                if isinstance(k, tuple) and k[0] == "global"
+            }
             self.neuron_fields = {}
             self.act_dropdowns = {}
             self.lr_fields = {}
@@ -2054,20 +2104,25 @@ if FLET_AVAILABLE:
                     self._preview_task.cancel()
                 self._preview_task = asyncio.create_task(self._delayed_preview())
             except RuntimeError:
-                self._update_preview()
+                try:
+                    asyncio.create_task(self._update_preview())
+                except RuntimeError:
+                    pass
 
         async def _delayed_preview(self):
             """Refresh the preview after a short delay."""
             try:
                 await asyncio.sleep(0.15)
-                self._update_preview()
+                await self._update_preview()
             except asyncio.CancelledError:
                 pass
 
-        def _update_preview(self):
+        async def _update_preview(self):
             """Validate state and refresh the preview panels."""
             if self.status_text is None:
                 return
+            self._preview_revision += 1
+            revision = self._preview_revision
             params, errors = self.collect()
             if errors:
                 lines = []
@@ -2120,18 +2175,56 @@ if FLET_AVAILABLE:
                 lr_bases=params["lr_bases"],
                 af_args=params["af_args"],
             )
-            h_text = clang_format_text(header, MLP_HEADER_NAME)
-            c_text = clang_format_text(source, MLP_SOURCE_NAME)
+            h_text, c_text = await asyncio.to_thread(
+                lambda: (
+                    clang_format_text(header, MLP_HEADER_NAME),
+                    clang_format_text(source, MLP_SOURCE_NAME),
+                )
+            )
+            if revision != self._preview_revision:
+                return
             self.h_view.value = None
             self.h_view.spans = highlight_c_code(h_text)
             self.c_view.value = None
             self.c_view.spans = highlight_c_code(c_text)
             self._safe_update()
 
+        # ---- field errors ----------------------------------------------------
+        def _register_field(self, key, control):
+            """Register a control for field-level validation feedback."""
+            self._field_controls[key] = control
+
+        def _clear_field_errors(self):
+            """Clear validation error markers from registered controls."""
+            for control in self._field_controls.values():
+                if hasattr(control, "error_text"):
+                    control.error_text = None
+                if hasattr(control, "error"):
+                    control.error = None
+            self._field_errors = {}
+
+        def _set_field_error(self, key, message):
+            """Record and show a validation error for a registered control."""
+            self._field_errors[key] = message
+            control = self._field_controls.get(key)
+            if control is None:
+                return
+            if hasattr(control, "error_text"):
+                control.error_text = message
+            if hasattr(control, "error"):
+                control.error = message
+
         # ---- validation ------------------------------------------------------
         def collect(self):
             """Collect and validate UI values into layout parameters."""
+            self._clear_field_errors()
             errors = []
+
+            def add_error(key, message):
+                errors.append(message)
+                if key is not None:
+                    self._set_field_error(key, message)
+
             last = len(self.layer_rows) - 1
             layers, activations, learning_rates, momentums, lr_bases, af_args = (
                 [],
@@ -2145,8 +2238,9 @@ if FLET_AVAILABLE:
                 name = "Input" if i == 0 else ("Output" if i == last else f"Hidden {i}")
                 n = _to_int(row["neurons"])
                 if n is None or not 1 <= n <= MAX_NEURONS:
-                    errors.append(
-                        f"{name}: neurons must be a whole number from 1 to {MAX_NEURONS}."
+                    add_error(
+                        ("neuron", i),
+                        f"{name}: neurons must be a whole number from 1 to {MAX_NEURONS}.",
                     )
                     n = 1
                 layers.append(n)
@@ -2159,33 +2253,42 @@ if FLET_AVAILABLE:
                         parse_af_args_text(row.get("af_args", ""), act, n, name)
                     )
                 except ValueError as exc:
-                    errors.append(str(exc))
+                    add_error(("af_args", i), str(exc))
                     af_args.append(default_af_args(act, n))
                 lr = _to_float(row["lr"])
                 if lr is None or lr < 0:
-                    errors.append(f"{name}: learning rate must be a number >= 0.")
+                    add_error(
+                        ("lr", i), f"{name}: learning rate must be a number >= 0."
+                    )
                     lr = 0.0
                 learning_rates.append(lr)
                 lr_base = _to_float(row["lr_base"])
                 if lr_base is None or lr_base < 0:
-                    errors.append(f"{name}: LR base must be a number >= 0.")
+                    add_error(("lr_base", i), f"{name}: LR base must be a number >= 0.")
                     lr_base = 0.0
                 lr_bases.append(lr_base)
                 mom = _to_float(row["mom"])
                 if mom is None or not 0 <= mom < 1:
-                    errors.append(f"{name}: momentum must be at least 0 and below 1.")
+                    add_error(
+                        ("mom", i), f"{name}: momentum must be at least 0 and below 1."
+                    )
                     mom = 0.0
                 momentums.append(mom)
             lr_decay = _to_float(
                 self.lr_decay_field.value if self.lr_decay_field else "1"
             )
             if lr_decay is None or lr_decay <= 0:
-                errors.append("LR decay must be a number greater than 0.")
+                add_error(
+                    ("global", "lr_decay"), "LR decay must be a number greater than 0."
+                )
             lr_multiplier = _to_float(
                 self.lr_mult_field.value if self.lr_mult_field else "1"
             )
             if lr_multiplier is None or lr_multiplier <= 0:
-                errors.append("LR multiplier must be a number greater than 0.")
+                add_error(
+                    ("global", "lr_multiplier"),
+                    "LR multiplier must be a number greater than 0.",
+                )
             if errors:
                 return None, errors
             loss = recommend_loss(
