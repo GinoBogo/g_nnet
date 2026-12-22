@@ -79,7 +79,7 @@ combine them.
 
 A **dense layer** (also called a fully connected layer) connects every neuron
 to every output of the previous layer: each neuron multiplies all its inputs
-by its weights, adds its bias, then applies an activation function. Dense
+by its weights, adds its bias, then applies an **activation function**. Dense
 layers work well on flat data, such as a table of measurements. They are the
 building block of the MLP network and form the final decision part (the dense
 head) of the CNN network.
@@ -119,30 +119,6 @@ result to the dense head. The convolution stages learn features from the 2-D
 input, while the dense head makes the decision using the same dense layers as
 a standalone MLP. This is the usual layout for image recognition and similar
 tasks. See [`g_cnn`](docs/g_cnn.md).
-
-### Training
-
-Training is a repeated loop: make a guess, measure the error with a **loss
-function** (a formula that scores how wrong the guess is), and adjust the
-weights to reduce that error. This library trains **one sample at a time**
-using **SGD** (stochastic gradient descent — update the weights after every
-sample), with optional **momentum** (carry a fraction of the previous update
-into the next one) and a decaying **learning rate** (the size of each weight
-change, slowly reduced over time).
-
-## Training order
-
-For each sample, call these steps in this exact order:
-
-1. `Step_Forward` — run the network and produce a guess.
-2. `Step_Errors` — compare the guess with the expected answer, compute the
-   error, and propagate its gradient backwards through the layers/stages.
-3. `Step_Adjust` — adjust each layer's learning rate for the coming update
-   (for example, apply the decay schedule).
-4. `Step_Backward` — apply the weight updates (SGD, with momentum if enabled).
-
-Out-of-order calls are ignored. This keeps the training loop safe even if
-something is called at the wrong time.
 
 ## Activation functions
 
@@ -224,6 +200,30 @@ Note: convolution layers accept only elementwise activations with fixed
 parameters. PReLU is rejected because its slope is learned, and Softmax because
 it needs the whole layer. Leaky ReLU and ELU also need their fixed parameter
 (for example, alpha) supplied through `af_args`.
+
+## Training
+
+Training is a repeated loop: make a guess, measure the error with a **loss
+function** (a formula that scores how wrong the guess is), and adjust the
+weights to reduce that error. The library trains both the **MLP network** and
+the **CNN network** this way: **one sample at a time** using **SGD**
+(stochastic gradient descent — update the weights after every sample), with
+optional **momentum** (carry a fraction of the previous update into the next
+one) and a decaying **learning rate** (the size of each weight change, slowly
+reduced over time). In a CNN, the convolution stages and dense head update
+this way; pooling layers have no weights.
+
+For each sample, call these steps in this exact order:
+
+1. `Step_Forward` — run the network and produce a guess.
+2. `Step_Errors` — compare the guess with the expected answer, compute the
+   error, and propagate its gradient backwards through the layers/stages.
+3. `Step_Adjust` — adjust each layer's learning rate for the coming update
+   (for example, apply the decay schedule).
+4. `Step_Backward` — apply the weight updates (SGD, with momentum if enabled).
+
+Out-of-order calls are ignored. This keeps the training loop safe even if
+something is called at the wrong time.
 
 ## Measuring error
 
