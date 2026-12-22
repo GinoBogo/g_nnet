@@ -1409,6 +1409,7 @@ if FLET_AVAILABLE:
             ]
             if loaded:
                 self._adopt(loaded)
+            self.expanded_layer_indices = set(range(len(self.layer_rows)))
             self.layout_path = (
                 os.path.abspath(args.load) if getattr(args, "load", None) else None
             )
@@ -1423,6 +1424,8 @@ if FLET_AVAILABLE:
             self.mom_fields = {}
             self.af_args_fields = {}
             self.layer_rows_column = None
+            self.expanded_layer_indices = set()
+            self.layer_summary_texts = {}
             self.status_text = None
             self.network_view = None
             self.h_view = None
@@ -1616,24 +1619,16 @@ if FLET_AVAILABLE:
                 spacing=10,
             )
             # -- left panel (layers) --
-            self.layer_rows_column = ft.Column(spacing=4, scroll=ft.ScrollMode.AUTO)
+            self.layer_rows_column = ft.Column(spacing=2, scroll=ft.ScrollMode.AUTO)
             self.status_text = ft.Text("", size=13, font_family=MONO)
-            column_header = ft.Row(
-                [
-                    ft.Text("Layer", width=80, color=ft.Colors.GREY_500, size=12),
-                    ft.Text("Neurons", width=90, color=ft.Colors.GREY_500, size=12),
-                    ft.Text("Activation", width=160, color=ft.Colors.GREY_500, size=12),
-                    ft.Text("AF args", width=160, color=ft.Colors.GREY_500, size=12),
-                    ft.Text("Learn rate", width=90, color=ft.Colors.GREY_500, size=12),
-                    ft.Text("LR base", width=90, color=ft.Colors.GREY_500, size=12),
-                    ft.Text("Momentum", width=90, color=ft.Colors.GREY_500, size=12),
-                ],
-                spacing=8,
-            )
             left_content = ft.Column(
                 [
                     ft.Text("Layers", size=14, weight=ft.FontWeight.BOLD),
-                    column_header,
+                    ft.Text(
+                        "Expand a layer to edit its parameters.",
+                        size=11,
+                        color=ft.Colors.GREY_500,
+                    ),
                     ft.Container(self.layer_rows_column, expand=True),
                     ft.Container(
                         self.status_text,
@@ -1833,39 +1828,101 @@ if FLET_AVAILABLE:
             self._schedule_preview()
 
         # ---- layer row controls ----------------------------------------------
-        def _make_layer_row(self, i):
-            """Create Flet controls for one layer row."""
+
+        def _layer_summary(self, i):
+            """Build compact summary text for a layer node."""
             row = self.layer_rows[i]
             last = len(self.layer_rows) - 1
             name = "Input" if i == 0 else ("Output" if i == last else f"Hidden {i}")
+            n = row.get("neurons", "?")
+            if i == 0:
+                return f"{name} · {n} neurons"
+            return f"{name} · {n} neurons · {row.get('act', '')}"
+
+        def _tree_child(self, control, width=170):
+            """Wrap a control in a fixed-width tree row slot."""
+            return ft.Container(content=control, width=width, height=FIELD_BOX_H)
+
+        def _toggle_layer_node(self, i):
+            """Expand or collapse one layer node."""
+            if i in self.expanded_layer_indices:
+                self.expanded_layer_indices.discard(i)
+            else:
+                self.expanded_layer_indices.add(i)
+            self._rebuild_layer_rows()
+            self._safe_update()
+
+        def _refresh_layer_summary(self, i):
+            """Update a layer node summary without rebuilding nodes."""
+            label = self.layer_summary_texts.get(i)
+            if label is not None and i < len(self.layer_rows):
+                label.value = self._layer_summary(i)
+
+        def _make_layer_node(self, i):
+            """Create an expandable tree node for one layer."""
+            row = self.layer_rows[i]
+            is_input = i == 0
+            expanded = i in self.expanded_layer_indices
+            summary = ft.Text(self._layer_summary(i), size=12, weight=ft.FontWeight.W_500)
+            self.layer_summary_texts[i] = summary
+
             neu_field = make_text_field(
+                label="Neurons",
                 value=row["neurons"],
-                width=90,
+                width=170,
                 on_change=lambda e, idx=i: self._on_neuron_change(idx, e),
                 content_padding=8,
                 text_size=12,
             )
             self.neuron_fields[i] = neu_field
             self._register_field(("neuron", i), neu_field)
-            controls = [
-                ft.Container(ft.Text(name, size=12), width=80),
-                neu_field,
-            ]
-            if i == 0:
-                controls.append(
-                    ft.Container(
-                        ft.Text("none", italic=True, color=ft.Colors.GREY_500, size=12),
-                        width=160,
-                    )
+
+            detail_rows = [
+                ft.Row(
+                    [self._tree_child(neu_field)],
+                    spacing=8,
+                    vertical_alignment=ft.CrossAxisAlignment.START,
                 )
-                controls.append(ft.Container(width=160))
-                controls.append(ft.Container(width=90))
-                controls.append(ft.Container(width=90))
-                controls.append(ft.Container(width=90))
-            else:
+            ]
+
+            if not is_input:
+                lr_field = make_text_field(
+                    label="LR",
+                    value=row["lr"],
+                    width=170,
+                    on_change=lambda e, idx=i: self._on_lr_change(idx, e),
+                    content_padding=8,
+                    text_size=12,
+                )
+                self.lr_fields[i] = lr_field
+                self._register_field(("lr", i), lr_field)
+
+                mom_field = make_text_field(
+                    label="Momentum",
+                    value=row["mom"],
+                    width=170,
+                    on_change=lambda e, idx=i: self._on_mom_change(idx, e),
+                    content_padding=8,
+                    text_size=12,
+                )
+                self.mom_fields[i] = mom_field
+                self._register_field(("mom", i), mom_field)
+
+                lr_base_field = make_text_field(
+                    label="LR base",
+                    value=row["lr_base"],
+                    width=170,
+                    on_change=lambda e, idx=i: self._on_lr_base_change(idx, e),
+                    content_padding=8,
+                    text_size=12,
+                )
+                self.lr_base_fields[i] = lr_base_field
+                self._register_field(("lr_base", i), lr_base_field)
+
                 dd = make_dropdown(
+                    label="Activation",
                     value=row["act"],
-                    width=160,
+                    width=170,
                     options=[ft.dropdown.Option(a) for a in ACTIVATION_FUNCTIONS],
                     on_select=lambda e, idx=i: self._on_activation_change(idx, e),
                     text_size=12,
@@ -1873,51 +1930,54 @@ if FLET_AVAILABLE:
                 )
                 self.act_dropdowns[i] = dd
                 self._register_field(("act", i), dd)
+
                 af_enabled = af_args_editable(row["act"])
                 af_field = make_text_field(
+                    label="AF args",
                     value=row["af_args"],
-                    width=160,
+                    width=170,
                     on_change=lambda e, idx=i: self._on_af_args_change(idx, e),
                     content_padding=8,
                     text_size=12,
                     disabled=not af_enabled,
+                    hint_text="default",
                 )
                 self.af_args_fields[i] = af_field
                 self._register_field(("af_args", i), af_field)
-                lr_field = make_text_field(
-                    value=row["lr"],
-                    width=90,
-                    on_change=lambda e, idx=i: self._on_lr_change(idx, e),
-                    content_padding=8,
-                    text_size=12,
+
+                # Order follows g_page_t editable config fields: lr, momentum, lr_base, af_type, af_args.
+                detail_rows.extend(
+                    [
+                        ft.Row([self._tree_child(lr_field)], spacing=8, vertical_alignment=ft.CrossAxisAlignment.START),
+                        ft.Row([self._tree_child(mom_field)], spacing=8, vertical_alignment=ft.CrossAxisAlignment.START),
+                        ft.Row([self._tree_child(lr_base_field)], spacing=8, vertical_alignment=ft.CrossAxisAlignment.START),
+                        ft.Row([self._tree_child(dd)], spacing=8, vertical_alignment=ft.CrossAxisAlignment.START),
+                        ft.Row([self._tree_child(af_field)], spacing=8, vertical_alignment=ft.CrossAxisAlignment.START),
+                    ]
                 )
-                self.lr_fields[i] = lr_field
-                self._register_field(("lr", i), lr_field)
-                lr_base_field = make_text_field(
-                    value=row["lr_base"],
-                    width=90,
-                    on_change=lambda e, idx=i: self._on_lr_base_change(idx, e),
-                    content_padding=8,
-                    text_size=12,
-                )
-                self.lr_base_fields[i] = lr_base_field
-                self._register_field(("lr_base", i), lr_base_field)
-                mom_field = make_text_field(
-                    value=row["mom"],
-                    width=90,
-                    on_change=lambda e, idx=i: self._on_mom_change(idx, e),
-                    content_padding=8,
-                    text_size=12,
-                )
-                self.mom_fields[i] = mom_field
-                self._register_field(("mom", i), mom_field)
-                controls.append(dd)
-                controls.append(af_field)
-                controls.append(lr_field)
-                controls.append(lr_base_field)
-                controls.append(mom_field)
-            return ft.Row(
-                controls, spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER
+
+            details = ft.Container(
+                visible=expanded,
+                padding=ft.Padding.only(left=34, top=4, bottom=2),
+                content=ft.Column(detail_rows, spacing=4, tight=True),
+            )
+            header = ft.Row(
+                [
+                    ft.IconButton(
+                        icon=ft.Icons.ARROW_DROP_DOWN if expanded else ft.Icons.ARROW_RIGHT,
+                        icon_size=20,
+                        on_click=lambda _e, idx=i: self._toggle_layer_node(idx),
+                        style=BUTTON_CURSOR,
+                    ),
+                    ft.Container(summary, expand=True),
+                ],
+                spacing=2,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            )
+            return ft.Container(
+                content=ft.Column([header, details], spacing=0, tight=True),
+                padding=ft.Padding.symmetric(vertical=2, horizontal=2),
+                border=ft.Border(bottom=ft.BorderSide(1, ft.Colors.GREY_800)),
             )
 
         def _rebuild_layer_rows(self):
@@ -1934,7 +1994,11 @@ if FLET_AVAILABLE:
             self.lr_base_fields = {}
             self.mom_fields = {}
             self.af_args_fields = {}
-            controls = [self._make_layer_row(i) for i in range(len(self.layer_rows))]
+            self.layer_summary_texts = {}
+            self.expanded_layer_indices = {
+                i for i in self.expanded_layer_indices if i < len(self.layer_rows)
+            }
+            controls = [self._make_layer_node(i) for i in range(len(self.layer_rows))]
             if self.layer_rows_column is not None:
                 self.layer_rows_column.controls = controls
             self._safe_update()
@@ -2004,6 +2068,7 @@ if FLET_AVAILABLE:
                         field = self.af_args_fields.get(i)
                         if field is not None:
                             field.value = row["af_args"]
+                self._refresh_layer_summary(i)
             self._schedule_preview()
 
         def _on_activation_change(self, i, e):
@@ -2027,6 +2092,7 @@ if FLET_AVAILABLE:
                 if field is not None:
                     field.value = row["af_args"]
                     field.disabled = not af_args_editable(new_act)
+                self._refresh_layer_summary(i)
             self._schedule_preview()
 
         def _on_af_args_change(self, i, e):
@@ -2469,6 +2535,7 @@ if FLET_AVAILABLE:
         def load_layout(self, data):
             """Apply loaded layout data to the controls."""
             self._adopt(data)
+            self.expanded_layer_indices = set(range(len(self.layer_rows)))
             self._rebuild_layer_rows()
             self.task_dropdown.value = self.task_name
             self.loss_dropdown.value = self.loss_choice
