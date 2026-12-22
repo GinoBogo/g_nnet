@@ -14,7 +14,7 @@ See [`src/README.md`](src/README.md) for the C neural network library documentat
 
 Used in thousands of applications, Feedforward Neural Networks are fundamental to deep learning. Their main advantage is structural flexibility, making them adaptable to various types of problems. A Feedforward Neural Network with at least one hidden layer and sufficient neurons can approximate any continuous function, demonstrating its versatility and power as a _universal approximator_ in modeling complex behaviors. Fully-connected Neural Networks are a subset of Feedforward Neural Networks and will be the focus of my notes. 
 
-![Fig. 0](./resources/images/g_ffn_fig00.png)
+![Fig. 0](./docs/images/g_ffn_fig00.png)
 
 Fully-connected Neural Networks, also referred to as Dense Neural Networks, are a type of artificial neural network where each neuron in one layer is connected to every neuron in the subsequent layer. However, this does not apply to the output layer, as its neurons are not connected to any following layer.
 
@@ -162,7 +162,7 @@ where:
 
 Next, we will focus on the **Mean Squared Error** (MSE) Error Function, which is calculated for the output layer neurons.
 
-![Fig. 1](resources/images/g_ffn_fig01.png)
+![Fig. 1](docs/images/g_ffn_fig01.png)
 
 The contribution of the generic $n$-th neuron to the MSE is:
 
@@ -226,13 +226,13 @@ Using (17) in (19) we have:
 
 Note that, all elements in the second term of the equation (20) are known once a forward propagation step is performed. Take in mind that $\frac{\partial E_i^{(L-1)}}{\partial y_i^{(L-1)}}$ plays a similar role for the layer $L-1$ as $\frac{\partial E_T^{(L)}}{\partial y_j^{(L)}}$ - see equation (13) - does for the output layer $L$.
 
-![Fig. 2](resources/images/g_ffn_fig02.png)
+![Fig. 2](docs/images/g_ffn_fig02.png)
 
 We can generalize the equation (20) to any layer $k$ in the range $1 \leq k \leq L-1$. In this case, we have:
 
 (21) $\ \ \ \ \frac{\partial E_i^{(k)}}{\partial y_i^{(k)}} = \sum_{j=0}^{P_{k+1}-1} \frac{\partial E_j^{(k+1)}}{\partial y_j^{(k+1)}} \cdot g'^{(k+1)}\left(z_j^{(k+1)}\right) \cdot w_{ij}^{(k+1)}$
 
-![Fig. 3](resources/images/g_ffn_fig03.png)
+![Fig. 3](docs/images/g_ffn_fig03.png)
 
 The following is a basic example in C that illustrates the above-mentioned concepts:
 
