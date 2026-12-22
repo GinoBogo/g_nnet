@@ -102,7 +102,7 @@ AF_ARGS_INIT = {
     "SIGMOID": ("{0.0f}", 1),
     "SOFTMAX": ("{0.0f, 0.0f}", 2),
 }
-# Activations whose AF args are meaningful user parameters (dense head).
+# Activations whose AF args are meaningful user parameters (MLP head).
 AF_ARGS_EDITABLE = {"LEAKY_RELU", "ELU", "PRELU"}
 
 # Generated file names
@@ -201,7 +201,7 @@ bool cnn_layout_init(cnn_layout_t *layout);
 void cnn_layout_destroy(cnn_layout_t *layout);
 
 /**
-* @brief Apply recommended runtime training defaults for the dense head.
+* @brief Apply recommended runtime training defaults for the MLP head.
 *
 * Sets loss type, LR decay and LR multiplier. Call after cnn_layout_init().
 *
@@ -241,7 +241,7 @@ def out_dim(size, kernel, padding, stride):
 
 
 def recommend_loss(activations, task="classification", explicit_loss=None):
-    """Return the recommended loss for the dense head."""
+    """Return the recommended loss for the MLP head."""
     if explicit_loss:
         return explicit_loss
     if activations and str(activations[-1]).upper() == "SOFTMAX":
@@ -362,7 +362,7 @@ def parse_af_args_spec(text, activations, layers):
 
 
 def parse_dense_spec(data):
-    """Read and validate the MLP-style dense head keys from a layout dict.
+    """Read and validate the MLP-style MLP head keys from a layout dict.
 
     Returns a dict with keys: layers, activations, learning_rates,
     momentums, lr_bases, af_args, task, loss.
@@ -521,6 +521,20 @@ def build_plan(
             )
             if stage_multiplier is None or stage_multiplier <= 0:
                 raise ValueError(f"{name}: LR multiplier must be finite and > 0.")
+            raw_af_args = spec.get("af_args")
+            if raw_af_args is None:
+                af_args = default_af_args(af, 1)
+            else:
+                if not isinstance(raw_af_args, list) or not raw_af_args:
+                    raise ValueError(f"{name}: af_args must be a non-empty list of numbers.")
+                af_args = []
+                for value in raw_af_args:
+                    number = _coerce_float(value)
+                    if number is None:
+                        raise ValueError(f"{name}: af_args must contain only finite numbers.")
+                    af_args.append(number)
+                _validate_af_args_values(af_args, af, 1, f"{name} af_args ({af})")
+            af_args_init = "{" + ", ".join(f"{v:.9g}f" for v in af_args) + "}"
             stage = {
                 "kind": "conv",
                 "index": conv_index,
@@ -534,6 +548,9 @@ def build_plan(
                 "ph": ph,
                 "pw": pw,
                 "af": af,
+                "af_args": af_args,
+                "af_args_init": af_args_init,
+                "af_args_len": len(af_args),
                 "lr": lr,
                 "lr_base": lr_base,
                 "momentum": stage_momentum,
@@ -581,7 +598,7 @@ def build_plan(
         raise ValueError("Add at least one CNN stage (conv or pool).")
     if not isinstance(dense_layers, dict):
         raise TypeError(
-            "build_plan expects a dense head spec dictionary with 'layers', "
+            "build_plan expects a MLP head spec dictionary with 'layers', "
             "'activations', 'learning_rates', 'momentums', 'lr_bases' and 'af_args'."
         )
     spec = parse_dense_spec(dense_layers)
@@ -715,7 +732,7 @@ def estimate_cnn_bytes(input_shape, stages, dense):
         shp = stage["out_shape"]
         n_out = shp[0] * shp[1] * shp[2]
         if stage["kind"] == "conv":
-            af_len = AF_ARGS_INIT[stage["af"]][1]
+            af_len = stage.get("af_args_len", AF_ARGS_INIT[stage["af"]][1])
             total += stage["w_len"] + stage["b_len"] + 4 * n_out + af_len
         else:
             total += 2 * n_out + stage["p_len"]
@@ -798,7 +815,8 @@ def generate_source(input_shape, stages, dense, date, lr_decay, lr_multiplier):
             lines.append(f"static float {name}_Z[{n_out}] = {{0.0f}};")
             lines.append(f"static float {name}_Y[{n_out}] = {{0.0f}};")
             lines.append(f"static float {name}_dY_dZ[{n_out}] = {{0.0f}};")
-            af_args_init, af_args_len = AF_ARGS_INIT[stage["af"]]
+            af_args_init = stage.get("af_args_init", AF_ARGS_INIT[stage["af"]][0])
+            af_args_len = stage.get("af_args_len", AF_ARGS_INIT[stage["af"]][1])
             lines.append(
                 f"static float {name}_AF_ARGS[{af_args_len}] = {af_args_init};"
             )
@@ -821,13 +839,13 @@ def generate_source(input_shape, stages, dense, date, lr_decay, lr_multiplier):
         lines.append(f"static float {name}_Y[{layer['neurons']}] = {{0.0f}};")
         lines.append(f"static float {name}_dY_dZ[{layer['neurons']}] = {{0.0f}};")
         lines.append(f"static float {name}_dE_dY[{layer['neurons']}] = {{0.0f}};")
-        lines.append(
-            f"static float {name}_AF_ARGS[{layer['af_args_len']}] = {layer['af_args_init']};"
-        )
         lines.append(f"static float {name}_LR = {layer['lr']}f;")
         lines.append(f"static float {name}_LR_BASE = {layer['lr_base']}f;")
         lines.append(f"static float {name}_MOMENTUM = {layer['momentum']}f;")
         lines.append(f"static const g_act_func_type_t {name}_AF_TYPE = {layer['af']};")
+        lines.append(
+            f"static float {name}_AF_ARGS[{layer['af_args_len']}] = {layer['af_args_init']};"
+        )
         lines.append(f"static g_neuron_t {name}_NEURONS[{layer['neurons']}] = {{0}};")
         lines.append(
             f"static float {name}_V[{layer['neurons']}][{layer['in_len'] + 1}] = {{{{0.0f}}}};"
@@ -1088,7 +1106,7 @@ def generate_source(input_shape, stages, dense, date, lr_decay, lr_multiplier):
             "}",
             "",
             "/**",
-            " * @brief Apply recommended runtime training defaults for the dense head.",
+            " * @brief Apply recommended runtime training defaults for the MLP head.",
             " *",
             " * Sets loss type, LR decay and LR multiplier. Call after cnn_layout_init().",
             " *",
@@ -1255,7 +1273,7 @@ def print_plan_summary(input_shape, stages, dense):
 # "input_shape" is [channels, height, width]; "padding" is "same", "valid" or a
 # pair such as [1, 1]. "input_shape" and "cnn_stages" are required; "layers",
 # "activations", "learning_rates", "momentums", "lr_bases" and "af_args" are the
-# dense head (MLP-style, same keys as generate_mlp_layout.py) and default as shown.
+# MLP head (MLP-style, same keys as generate_mlp_layout.py) and default as shown.
 def _json_int(value):
     """Whole number from a JSON value (8 or 8.0), else None."""
     if isinstance(value, bool):
@@ -1433,6 +1451,19 @@ def _stage_from_json(
         lr_multiplier = _json_float(item.get("lr_multiplier", default_lr_multiplier))
         if lr_multiplier is None or lr_multiplier <= 0:
             raise ValueError(f'{label}: "lr_multiplier" must be a number > 0.')
+        raw_af_args = item.get("af_args")
+        if raw_af_args is None:
+            af_args = default_af_args(af, 1)
+        else:
+            if not isinstance(raw_af_args, list) or not raw_af_args:
+                raise ValueError(f'{label}: "af_args" must be a non-empty list of numbers.')
+            af_args = []
+            for value in raw_af_args:
+                number = _json_float(value)
+                if number is None:
+                    raise ValueError(f'{label}: "af_args" must contain only finite numbers.')
+                af_args.append(number)
+            _validate_af_args_values(af_args, af, 1, f'{label} af_args ({af})')
         return {
             "kind": "conv",
             "out_c": filters,
@@ -1440,6 +1471,7 @@ def _stage_from_json(
             "s": s,
             "p": p,
             "af": af,
+            "af_args": af_args,
             "lr": lr,
             "lr_base": lr_base,
             "momentum": momentum,
@@ -1540,6 +1572,10 @@ def layout_to_dict(data):
     stages = []
     for s in cnn_stages:
         if s["kind"] == "conv":
+            af = str(s["af"]).upper()
+            af_args = s.get("af_args")
+            if af_args is None:
+                af_args = default_af_args(af, 1)
             stages.append(
                 {
                     "kind": "conv",
@@ -1547,7 +1583,8 @@ def layout_to_dict(data):
                     "kernel": list(s["k"]),
                     "stride": list(s["s"]),
                     "padding": _padding_name(s["p"], s["k"]),
-                    "activation": str(s["af"]).upper(),
+                    "activation": af,
+                    "af_args": [float(v) for v in af_args],
                     "learning_rate": float(s["lr"]),
                     "lr_base": float(s.get("lr_base", s["lr"])),
                     "momentum": float(s.get("momentum", data["momentum"])),
@@ -1772,7 +1809,7 @@ def prompt_manual():
     lr_decay = _ask_float("LR decay (1 = constant)", 1.0, min_exclusive=0.0)
     lr_multiplier = _ask_float("LR multiplier (1 = unchanged)", 1.0, min_exclusive=0.0)
     task = _ask_choice("Task", ["classification", "regression"], "classification")
-    print(f"\nDense head ({task})")
+    print(f"\nMLP head ({task})")
     hidden_neurons = _ask_int("Hidden dense neurons", min_value=1, default=16)
     hidden_af = _ask_activation(
         "Hidden dense activation", "GELU", DENSE_ACTIVATIONS - {"SOFTMAX"}
@@ -2000,12 +2037,12 @@ def render_cnn_network_flet(input_shape, stages, dense):
                 f"max pool {stage['kh']}x{stage['kw']}, "
                 f"stride {stage['sh']}x{stage['sw']}"
             )
-            color = ft.Colors.YELLOW_400
+            color = ft.Colors.CYAN_400
         blocks.append(block(stage["name"], shape, detail, color))
     last = len(dense) - 1
     for n, layer in enumerate(dense):
         label = "OUTPUT" if n == last else f"HIDDEN {n + 1}"
-        color = ft.Colors.PURPLE_300 if n == last else ft.Colors.GREEN_400
+        color = ft.Colors.GREEN_400
         detail = (
             f"{layer['in_len']} -> {layer['neurons']}, {layer['af']}, lr {layer['lr']}"
         )
@@ -2255,6 +2292,9 @@ if FLET_AVAILABLE:
                                 spec.get("p", (k[0] // 2, k[1] // 2)), k
                             ),
                             "af": str(spec["af"]).upper(),
+                            "af_args": format_af_args(
+                                spec.get("af_args", default_af_args(str(spec["af"]).upper(), 1))
+                            ),
                             "lr": str(spec["lr"]),
                             "lr_base": (
                                 str(spec["lr_base"]) if "lr_base" in spec else ""
@@ -2280,7 +2320,7 @@ if FLET_AVAILABLE:
 
         @staticmethod
         def _dense_rows_from_specs(spec):
-            """Convert dense head spec entries into UI row state."""
+            """Convert MLP head spec entries into UI row state."""
             af_args = spec.get("af_args")
             if af_args is None:
                 af_args = [
@@ -2330,6 +2370,7 @@ if FLET_AVAILABLE:
                     "s": "1x1",
                     "p": "same",
                     "af": "GELU",
+                    "af_args": format_af_args(default_af_args("GELU", 1)),
                     "lr": "0.002",
                     "lr_base": "",
                     "momentum": "",
@@ -2377,7 +2418,7 @@ if FLET_AVAILABLE:
                 spacing=0,
             )
             cnn_color = ft.Colors.CYAN_300
-            common_color = ft.Colors.AMBER_300
+            common_color = "#FF8C42"
             dense_color = ft.Colors.GREEN_300
             self.task_dd = make_dropdown(
                 label="Task",
@@ -2484,9 +2525,9 @@ if FLET_AVAILABLE:
             legend = ft.Row(
                 [
                     ft.Text("Legend:", size=11, color=ft.Colors.GREY_400),
+                    ft.Text("Orange: common", size=11, color=common_color),
                     ft.Text("Cyan: CNN-only", size=11, color=cnn_color),
-                    ft.Text("Amber: common", size=11, color=common_color),
-                    ft.Text("Green: MLP/dense", size=11, color=dense_color),
+                    ft.Text("Green: MLP-only", size=11, color=dense_color),
                 ],
                 spacing=12,
             )
@@ -2520,7 +2561,7 @@ if FLET_AVAILABLE:
                 ),
                 "dense": self._make_section(
                     "dense",
-                    "Dense head",
+                    "MLP head",
                     hint,
                     self.dense_rows_column,
                     [
@@ -2886,6 +2927,7 @@ if FLET_AVAILABLE:
             """Create the tree node controls for one CNN stage."""
             row = self.stages[i]
             kind = row["kind"]
+            cnn_color = ft.Colors.CYAN_300
             if kind == "conv":
                 conv_n = sum(1 for s in self.stages[:i] if s["kind"] == "conv") + 1
                 name = f"Conv {conv_n}"
@@ -2893,6 +2935,8 @@ if FLET_AVAILABLE:
                     label="Filters",
                     value=row["out_c"],
                     width=170,
+                    label_style=ft.TextStyle(color=cnn_color),
+                    border_color=cnn_color,
                     content_padding=8,
                     text_size=12,
                     on_change=lambda e, idx=i: self._set_stage(
@@ -2903,6 +2947,8 @@ if FLET_AVAILABLE:
                     label="Kernel",
                     value=row["k"],
                     width=170,
+                    label_style=ft.TextStyle(color=cnn_color),
+                    border_color=cnn_color,
                     text_size=12,
                     content_padding=8,
                     options=[
@@ -2917,6 +2963,8 @@ if FLET_AVAILABLE:
                     label="Stride",
                     value=row["s"],
                     width=170,
+                    label_style=ft.TextStyle(color=cnn_color),
+                    border_color=cnn_color,
                     text_size=12,
                     content_padding=8,
                     options=[
@@ -2930,6 +2978,8 @@ if FLET_AVAILABLE:
                     label="Padding",
                     value=row["p"],
                     width=170,
+                    label_style=ft.TextStyle(color=cnn_color),
+                    border_color=cnn_color,
                     text_size=12,
                     content_padding=8,
                     options=[
@@ -2944,6 +2994,8 @@ if FLET_AVAILABLE:
                     label="Activation",
                     value=row["af"],
                     width=170,
+                    label_style=ft.TextStyle(color=cnn_color),
+                    border_color=cnn_color,
                     text_size=12,
                     content_padding=8,
                     options=[ft.dropdown.Option(a) for a in sorted(CONV_ACTIVATIONS)],
@@ -2951,10 +3003,26 @@ if FLET_AVAILABLE:
                         idx, "af", e.control.value
                     ),
                 )
+                af_args_field = make_text_field(
+                    label="AF args",
+                    value=row.get("af_args", ""),
+                    width=170,
+                    label_style=ft.TextStyle(color=cnn_color),
+                    border_color=cnn_color,
+                    content_padding=8,
+                    text_size=12,
+                    disabled=not af_args_editable(row.get("af", "GELU")),
+                    hint_text="default",
+                    on_change=lambda e, idx=i: self._set_stage(
+                        idx, "af_args", e.control.value
+                    ),
+                )
                 lr_field = make_text_field(
                     label="LR",
                     value=row["lr"],
                     width=170,
+                    label_style=ft.TextStyle(color=cnn_color),
+                    border_color=cnn_color,
                     content_padding=8,
                     text_size=12,
                     on_change=lambda e, idx=i: self._set_stage(
@@ -2966,6 +3034,8 @@ if FLET_AVAILABLE:
                     value=row.get("lr_base", ""),
                     hint_text="same as LR",
                     width=170,
+                    label_style=ft.TextStyle(color=cnn_color),
+                    border_color=cnn_color,
                     content_padding=8,
                     text_size=12,
                     on_change=lambda e, idx=i: self._set_stage(
@@ -2977,6 +3047,8 @@ if FLET_AVAILABLE:
                     value=row.get("momentum", ""),
                     hint_text="global",
                     width=170,
+                    label_style=ft.TextStyle(color=cnn_color),
+                    border_color=cnn_color,
                     content_padding=8,
                     text_size=12,
                     on_change=lambda e, idx=i: self._set_stage(
@@ -2988,6 +3060,8 @@ if FLET_AVAILABLE:
                     value=row.get("lr_decay", ""),
                     hint_text="global",
                     width=170,
+                    label_style=ft.TextStyle(color=cnn_color),
+                    border_color=cnn_color,
                     content_padding=8,
                     text_size=12,
                     on_change=lambda e, idx=i: self._set_stage(
@@ -2999,6 +3073,8 @@ if FLET_AVAILABLE:
                     value=row.get("lr_multiplier", ""),
                     hint_text="1",
                     width=170,
+                    label_style=ft.TextStyle(color=cnn_color),
+                    border_color=cnn_color,
                     content_padding=8,
                     text_size=12,
                     on_change=lambda e, idx=i: self._set_stage(
@@ -3015,6 +3091,7 @@ if FLET_AVAILABLE:
                             self._tree_child(s_dd),
                             self._tree_child(p_dd),
                             self._tree_child(af_dd),
+                            self._tree_child(af_args_field),
                             self._tree_child(lr_field),
                             self._tree_child(lr_base_field),
                             self._tree_child(momentum_field),
@@ -3024,8 +3101,7 @@ if FLET_AVAILABLE:
                     )
                 children.append(
                     self._tree_note(
-                        "Leave blank to use the global momentum, LR decay, "
-                        "and LR multiplier."
+                        "AF args editable for LEAKY_RELU/ELU. Leave blank to use the global momentum, LR decay, and LR multiplier."
                     )
                 )
                 major = self._tree_major(
@@ -3045,6 +3121,8 @@ if FLET_AVAILABLE:
                     label="Kernel",
                     value=row["k"],
                     width=170,
+                    label_style=ft.TextStyle(color=cnn_color),
+                    border_color=cnn_color,
                     text_size=12,
                     content_padding=8,
                     options=[
@@ -3059,6 +3137,8 @@ if FLET_AVAILABLE:
                     label="Stride",
                     value=row["s"],
                     width=170,
+                    label_style=ft.TextStyle(color=cnn_color),
+                    border_color=cnn_color,
                     text_size=12,
                     content_padding=8,
                     options=[
@@ -3083,7 +3163,7 @@ if FLET_AVAILABLE:
                 major = self._tree_major(
                     name,
                     "pool",
-                    ft.Colors.YELLOW_400,
+                    ft.Colors.CYAN_400,
                     i,
                     expanded,
                     self._toggle_stage,
@@ -3192,7 +3272,7 @@ if FLET_AVAILABLE:
             major = self._tree_major(
                 name,
                 "dense",
-                ft.Colors.PURPLE_300 if i == last else ft.Colors.GREEN_400,
+                ft.Colors.GREEN_400,
                 i,
                 expanded,
                 self._toggle_dense,
@@ -3230,7 +3310,22 @@ if FLET_AVAILABLE:
         def _set_stage(self, i, key, value):
             """Update one CNN stage property and refresh the preview."""
             if i < len(self.stages) and isinstance(value, str):
-                self.stages[i][key] = value
+                row = self.stages[i]
+                if key == "af":
+                    old_act = str(row.get("af", "GELU")).upper()
+                    new_act = value.upper()
+                    old_default = format_af_args(default_af_args(old_act, 1))
+                    row["af"] = new_act
+                    if (
+                        row.get("af_args", "") == old_default
+                        or not af_args_editable(old_act)
+                        or not af_args_editable(new_act)
+                    ):
+                        row["af_args"] = format_af_args(default_af_args(new_act, 1))
+                    self._rebuild_stage_nodes()
+                    self._schedule_preview()
+                    return
+                row[key] = value
             self._schedule_preview()
 
         def _set_dense(self, i, key, value):
@@ -3440,6 +3535,13 @@ if FLET_AVAILABLE:
                     ):
                         errors.append(f"{label}: LR multiplier must be a number > 0.")
                         stage_multiplier = lr_multiplier
+                    try:
+                        af_args = parse_af_args_text(
+                            row.get("af_args", ""), af, 1, f"{label} AF args"
+                        )
+                    except ValueError as exc:
+                        errors.append(str(exc))
+                        af_args = default_af_args(af, 1)
                     stages_spec.append(
                         {
                             "kind": "conv",
@@ -3448,6 +3550,7 @@ if FLET_AVAILABLE:
                             "s": s,
                             "p": pad,
                             "af": af,
+                            "af_args": af_args,
                             "lr": lr,
                             "lr_base": lr_base,
                             "momentum": stage_momentum,
@@ -3528,7 +3631,7 @@ if FLET_AVAILABLE:
             if not stages_spec:
                 errors.append("Add at least one CNN stage (conv / pool).")
             if len(layers) < 1:
-                errors.append("Dense head needs at least the output layer.")
+                errors.append("MLP head needs at least the output layer.")
             if errors:
                 return None, errors
             feature_len = _stages_feature_len(input_shape, stages_spec)
@@ -3978,6 +4081,32 @@ def _optional_float_list(value, option, parser):
         parser.error(str(exc))
 
 
+def _apply_conv_af_args(cnn_stages, conv_af_args, parser):
+    """Apply --conv-af-args to conv stages in order."""
+    if conv_af_args is None:
+        return cnn_stages
+    conv_stages_only = [s for s in cnn_stages if s["kind"] == "conv"]
+    if len(conv_af_args) != len(conv_stages_only):
+        parser.error(f"--conv-af-args needs {len(conv_stages_only)} values")
+    for stage, item in zip(conv_stages_only, conv_af_args):
+        af = str(stage["af"]).upper()
+        label = f"{stage.get('name', 'conv')} af_args ({af})"
+        if isinstance(item, str):
+            stage["af_args"] = parse_af_args_text(item, af, 1, label)
+        elif isinstance(item, list):
+            values = []
+            for value in item:
+                number = _coerce_float(value)
+                if number is None:
+                    parser.error(f"{label}: AF args must be finite numbers.")
+                values.append(number)
+            _validate_af_args_values(values, af, 1, label)
+            stage["af_args"] = values
+        else:
+            parser.error(f"{label}: AF args must be a list or string.")
+    return cnn_stages
+
+
 def _apply_cnn_overrides(
     cnn_stages,
     dense_layers,
@@ -3997,7 +4126,7 @@ def _apply_cnn_overrides(
     dense_momentums,
     parser,
 ):
-    """Apply command-line training overrides to stages and the dense head spec."""
+    """Apply command-line training overrides to stages and the MLP head spec."""
     if set_momentum is not None:
         momentum = set_momentum
         for stage in cnn_stages:
@@ -4033,11 +4162,11 @@ def _apply_cnn_overrides(
             stage[key] = value
 
     def apply_dense(values, key, option):
-        """Override one list entry on the dense head spec."""
+        """Override one list entry on the MLP head spec."""
         if values is None:
             return
         if not isinstance(dense_layers, dict) or key not in dense_layers:
-            parser.error(f"{option} needs values matching the dense head spec")
+            parser.error(f"{option} needs values matching the MLP head spec")
         if len(values) != len(dense_layers[key]):
             parser.error(f"{option} needs {len(dense_layers[key])} values")
         for i, value in enumerate(values):
@@ -4106,7 +4235,7 @@ def main():
         default=None,
         help=(
             "Recommended runtime lr_decay > 0 (default: preset value); applies "
-            "to the dense head and to conv layers not covered by --conv-lr-decays."
+            "to the MLP head and to conv layers not covered by --conv-lr-decays."
         ),
     )
     parser.add_argument(
@@ -4115,7 +4244,7 @@ def main():
         default=None,
         help=(
             "Recommended runtime lr_multiplier > 0 (default: preset value); "
-            "applies to the dense head and to conv layers not covered by "
+            "applies to the MLP head and to conv layers not covered by "
             "--conv-lr-multipliers."
         ),
     )
@@ -4148,6 +4277,16 @@ def main():
         metavar="LIST",
         default=None,
         help="Comma-separated LR multipliers for conv stages, in order.",
+    )
+    parser.add_argument(
+        "--conv-af-args",
+        metavar="SPEC",
+        default=None,
+        help=(
+            "Conv AF args (same format as --af-args): JSON list of lists "
+            "(e.g. '[[0.01],[0.2]]') or ';'-separated conv stages with ',' values "
+            "(e.g. 'default;0.2'). Applies to conv stages in order."
+        ),
     )
     parser.add_argument(
         "--dense-learning-rates",
@@ -4229,6 +4368,18 @@ def main():
     conv_lr_multipliers = _optional_float_list(
         args.conv_lr_multipliers, "--conv-lr-multipliers", parser
     )
+    conv_af_args = None
+    if args.conv_af_args is not None:
+        raw = args.conv_af_args.strip()
+        if raw.startswith("["):
+            try:
+                conv_af_args = json.loads(raw)
+            except json.JSONDecodeError as exc:
+                parser.error(f"--conv-af-args is not valid JSON: {exc}")
+            if not isinstance(conv_af_args, list):
+                parser.error("--conv-af-args JSON must be a list of per-conv lists.")
+        else:
+            conv_af_args = [seg.strip() for seg in raw.split(";")]
     dense_learning_rates = _optional_float_list(
         args.dense_learning_rates, "--dense-learning-rates", parser
     )
@@ -4291,6 +4442,8 @@ def main():
         loaded["af_args"] = normalize_af_args(
             loaded.get("af_args"), loaded["activations"], loaded["layers"]
         )
+        if conv_af_args is not None:
+            _apply_conv_af_args(loaded["cnn_stages"], conv_af_args, parser)
     if loaded and any(
         value is not None
         for value in (
@@ -4434,6 +4587,8 @@ def main():
         task = args.task
     if args.loss is not None:
         explicit_loss = None if args.loss == "auto" else args.loss
+    if conv_af_args is not None:
+        _apply_conv_af_args(cnn_stages, conv_af_args, parser)
     if dense_activations is not None:
         if len(dense_activations) != len(dense_layers["activations"]):
             parser.error(
