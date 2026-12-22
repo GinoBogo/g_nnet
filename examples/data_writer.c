@@ -1,19 +1,30 @@
-// -----------------------------------------------------------------------------
-// @file data_writer.c
-//
-// @date April, 2025
-//
-// @author Gino Francesco Bogo
-// -----------------------------------------------------------------------------
+/**
+ * @file data_writer.c
+ * @brief Implementation of the float text writer declared in data_writer.h.
+ *
+ * @date April, 2025
+ *
+ * @author Gino Francesco Bogo
+ */
 
 #include "data_writer.h"
 
 #include <errno.h>  // errno
-#include <stdio.h>  // FILE, fopen, fclose, fprintf
+#include <stdio.h>  // FILE, fopen, fclose, fprintf, printf
 #include <string.h> // strerror
 
 // -----------------------------------------------------------------------------
+// SECTION: public API
 
+/**
+ * @brief Open a text file for writing.
+ *
+ * Creates or truncates the file.
+ *
+ * @param[in] filename  Path to the file to open; must be non-NULL.
+ * @return Open stream, or NULL if @p filename is NULL or the file cannot be
+ *         opened. Prints an error message on failure.
+ */
 FILE *data_writer_open(const char *filename) {
     if (filename == NULL) {
         printf("[ERROR] Invalid filename\n");
@@ -29,6 +40,14 @@ FILE *data_writer_open(const char *filename) {
     return file;
 }
 
+/**
+ * @brief Close a file and clear the caller's handle.
+ *
+ * NULL and @c *file == NULL are tolerated (no-op). Sets @c *file to NULL after
+ * closing.
+ *
+ * @param[in,out] file  Pointer to the file handle to close.
+ */
 void data_writer_close(FILE **file) {
     if ((file != NULL) && (*file != NULL)) {
         fclose(*file);
@@ -36,6 +55,13 @@ void data_writer_close(FILE **file) {
     }
 }
 
+/**
+ * @brief Write one '#' remark line.
+ *
+ * @param[in,out] file    Open file to write to.
+ * @param[in]     remark  Remark text; must be non-NULL.
+ * @return true on success; false on invalid arguments or write failure.
+ */
 bool data_writer_next_remark(FILE *file, const char *remark) {
     if (file == NULL) {
         printf("[ERROR] No file open\n");
@@ -50,21 +76,33 @@ bool data_writer_next_remark(FILE *file, const char *remark) {
     return fprintf(file, "# %s\n", remark) > 0;
 }
 
-bool data_writer_next_values(FILE *file, float *values_ptr, const int values_len) {
+/**
+ * @brief Write one record of comma-separated floats on a single line.
+ *
+ * Values use the `%14.6e` format, are separated by commas, and end with a
+ * newline.
+ *
+ * @param[in,out] file        Open file to write to.
+ * @param[in]     values      Values to write; must be non-NULL.
+ * @param[in]     values_len  Number of values to write; must be > 0.
+ * @return true on success; false on invalid arguments or write failure.
+ */
+bool data_writer_next_values(FILE *file, float *values, int values_len) {
     if (file == NULL) {
         printf("[ERROR] No file open\n");
         return false;
     }
 
-    if (values_ptr == NULL || values_len <= 0) {
+    if ((values == NULL) || (values_len <= 0)) {
         printf("[ERROR] Invalid arguments for next values\n");
         return false;
     }
 
-    for (int i = 0; i < values_len; i++) {
-        if (fprintf(file, "%14.6e", values_ptr[i]) < 0) {
+    for (int i = 0; i < values_len; ++i) {
+        if (fprintf(file, "%14.6e", values[i]) < 0) {
             return false;
         }
+
         if (i < values_len - 1) {
             if (fprintf(file, ",") < 0) {
                 return false;
@@ -79,33 +117,49 @@ bool data_writer_next_values(FILE *file, float *values_ptr, const int values_len
     return true;
 }
 
-bool data_writer_next_vector(FILE *file, f_vector_t *vector_ptr) {
+/**
+ * @brief Write one vector record (a single line of floats).
+ *
+ * @param[in,out] file    Open file to write to.
+ * @param[in]     vector  Vector view; @c ptr holds the values and @c len is the
+ *                        count to write.
+ * @return true on success; false on invalid arguments or write failure.
+ */
+bool data_writer_next_vector(FILE *file, f_vector_t *vector) {
     if (file == NULL) {
         printf("[ERROR] No file open\n");
         return false;
     }
 
-    if (vector_ptr == NULL || vector_ptr->len <= 0) {
+    if ((vector == NULL) || (vector->len <= 0)) {
         printf("[ERROR] Invalid arguments for next vector\n");
         return false;
     }
 
-    return data_writer_next_values(file, vector_ptr->ptr, vector_ptr->len);
+    return data_writer_next_values(file, vector->ptr, vector->len);
 }
 
-bool data_writer_next_matrix(FILE *file, f_matrix_t *matrix_ptr) {
+/**
+ * @brief Write one matrix record (@c row lines of floats).
+ *
+ * @param[in,out] file    Open file to write to.
+ * @param[in]     matrix  Matrix view; @c row and @c col define the count to
+ *                        write.
+ * @return true on success; false on invalid arguments or write failure.
+ */
+bool data_writer_next_matrix(FILE *file, f_matrix_t *matrix) {
     if (file == NULL) {
         printf("[ERROR] No file open\n");
         return false;
     }
 
-    if (matrix_ptr == NULL || matrix_ptr->row <= 0 || matrix_ptr->col <= 0) {
+    if ((matrix == NULL) || (matrix->row <= 0) || (matrix->col <= 0)) {
         printf("[ERROR] Invalid arguments for next matrix\n");
         return false;
     }
 
-    for (int i = 0; i < matrix_ptr->row; i++) {
-        if (!data_writer_next_values(file, f_matrix_row(matrix_ptr, i), matrix_ptr->col)) {
+    for (int i = 0; i < matrix->row; ++i) {
+        if (!data_writer_next_values(file, f_matrix_row(matrix, i), matrix->col)) {
             return false;
         }
     }

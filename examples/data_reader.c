@@ -1,22 +1,33 @@
-// -----------------------------------------------------------------------------
-// @file data_reader.c
-//
-// @date April, 2025
-//
-// @author Gino Francesco Bogo
-// -----------------------------------------------------------------------------
+/**
+ * @file data_reader.c
+ * @brief Implementation of the float text reader declared in data_reader.h.
+ *
+ * @date April, 2025
+ *
+ * @author Gino Francesco Bogo
+ */
 
 #include "data_reader.h"
 
 #include <ctype.h>  // isdigit
 #include <errno.h>  // errno
-#include <stdio.h>  // FILE, fopen, fclose, fscanf, fgetc, feof, rewind
+#include <stdio.h>  // FILE, fopen, fclose, fscanf, fgetc, ungetc, feof, printf
 #include <string.h> // strerror
 
 // -----------------------------------------------------------------------------
+// SECTION: local helpers
 
-static void __skip_invalid_chars(FILE *file) {
+/**
+ * @brief Advance the stream to the first character that can start a number.
+ *
+ * Skips '#' comment lines and any character other than a digit, sign, decimal
+ * point, comma or exponent marker.
+ *
+ * @param[in,out] file  Open file to scan.
+ */
+static void _skip_invalid_chars(FILE *file) {
     int c;
+
     while ((c = fgetc(file)) != EOF) {
         // Skip lines that start with '#'
         if (c == '#') {
@@ -39,6 +50,16 @@ static void __skip_invalid_chars(FILE *file) {
     }
 }
 
+// -----------------------------------------------------------------------------
+// SECTION: public API
+
+/**
+ * @brief Open a text file for reading.
+ *
+ * @param[in] filename  Path to the file to open; must be non-NULL.
+ * @return Open stream, or NULL if @p filename is NULL or the file cannot be
+ *         opened. Prints an error message on failure.
+ */
 FILE *data_reader_open(const char *filename) {
     if (filename == NULL) {
         printf("[ERROR] Invalid filename\n");
@@ -54,6 +75,14 @@ FILE *data_reader_open(const char *filename) {
     return file;
 }
 
+/**
+ * @brief Close a file and clear the caller's handle.
+ *
+ * NULL and @c *file == NULL are tolerated (no-op). Sets @c *file to NULL after
+ * closing.
+ *
+ * @param[in,out] file  Pointer to the file handle to close.
+ */
 void data_reader_close(FILE **file) {
     if ((file != NULL) && (*file != NULL)) {
         fclose(*file);
@@ -61,28 +90,45 @@ void data_reader_close(FILE **file) {
     }
 }
 
-bool data_reader_next_values(FILE *file, float *values_ptr, const int values_len) {
+/**
+ * @brief Read one record of comma-separated floats from a single line.
+ *
+ * Skips '#' comment lines and any leading characters that cannot start a
+ * number. Reads exactly @p values_len values, then discards the remainder of
+ * the line.
+ *
+ * @param[in,out] file        Open file to read from.
+ * @param[out]    values      Destination buffer.
+ * @param[in]     values_len  Number of values to read; must be > 0.
+ * @return true on success; false on invalid arguments, I/O failure or a
+ *         malformed record. Prints an error message on failure.
+ */
+bool data_reader_next_values(FILE *file, float *values, int values_len) {
     if (file == NULL) {
         printf("[ERROR] No file open\n");
         return false;
     }
 
-    if (values_ptr == NULL || values_len <= 0) {
+    if ((values == NULL) || (values_len <= 0)) {
         printf("[ERROR] Invalid arguments for next values\n");
         return false;
     }
 
-    __skip_invalid_chars(file);
+    _skip_invalid_chars(file);
 
     int items_read = 0;
-    for (int i = 0; i < values_len; i++) {
-        if (fscanf(file, "%f", &values_ptr[i]) != 1) {
+
+    for (int i = 0; i < values_len; ++i) {
+        if (fscanf(file, "%f", &values[i]) != 1) {
             break;
         }
-        items_read++;
+
+        ++items_read;
+
         if (i < values_len - 1) {
             int c = fgetc(file);
-            if (c != ',' && c != EOF) {
+
+            if ((c != ',') && (c != EOF)) {
                 ungetc(c, file);
             }
         }
@@ -96,6 +142,7 @@ bool data_reader_next_values(FILE *file, float *values_ptr, const int values_len
     }
 
     int c;
+
     while ((c = fgetc(file)) != EOF && c != '\n') {
         // Do nothing, just consume the characters
     }
@@ -103,33 +150,49 @@ bool data_reader_next_values(FILE *file, float *values_ptr, const int values_len
     return true;
 }
 
-bool data_reader_next_vector(FILE *file, f_vector_t *vector_ptr) {
+/**
+ * @brief Read one vector record (a single line of floats).
+ *
+ * @param[in,out] file    Open file to read from.
+ * @param[in,out] vector  Vector view; @c ptr receives the values and @c len is
+ *                        the count to read.
+ * @return true on success; false on invalid arguments or a malformed record.
+ */
+bool data_reader_next_vector(FILE *file, f_vector_t *vector) {
     if (file == NULL) {
         printf("[ERROR] No file open\n");
         return false;
     }
 
-    if (vector_ptr == NULL || vector_ptr->len <= 0) {
+    if ((vector == NULL) || (vector->len <= 0)) {
         printf("[ERROR] Invalid arguments for next vector\n");
         return false;
     }
 
-    return data_reader_next_values(file, vector_ptr->ptr, vector_ptr->len);
+    return data_reader_next_values(file, vector->ptr, vector->len);
 }
 
-bool data_reader_next_matrix(FILE *file, f_matrix_t *matrix_ptr) {
+/**
+ * @brief Read one matrix record (@c row lines of floats).
+ *
+ * @param[in,out] file    Open file to read from.
+ * @param[in,out] matrix  Matrix view; rows receive the values and @c row and
+ *                        @c col define the count to read.
+ * @return true on success; false on invalid arguments or a malformed record.
+ */
+bool data_reader_next_matrix(FILE *file, f_matrix_t *matrix) {
     if (file == NULL) {
         printf("[ERROR] No file open\n");
         return false;
     }
 
-    if (matrix_ptr == NULL || matrix_ptr->row <= 0 || matrix_ptr->col <= 0) {
+    if ((matrix == NULL) || (matrix->row <= 0) || (matrix->col <= 0)) {
         printf("[ERROR] Invalid arguments for next matrix\n");
         return false;
     }
 
-    for (int i = 0; i < matrix_ptr->row; i++) {
-        if (!data_reader_next_values(file, f_matrix_row(matrix_ptr, i), matrix_ptr->col)) {
+    for (int i = 0; i < matrix->row; ++i) {
+        if (!data_reader_next_values(file, f_matrix_row(matrix, i), matrix->col)) {
             return false;
         }
     }
