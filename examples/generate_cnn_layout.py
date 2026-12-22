@@ -102,6 +102,8 @@ AF_ARGS_INIT = {
     "SIGMOID": ("{0.0f}", 1),
     "SOFTMAX": ("{0.0f, 0.0f}", 2),
 }
+# Activations whose AF args are meaningful user parameters (dense head).
+AF_ARGS_EDITABLE = {"LEAKY_RELU", "ELU", "PRELU"}
 
 # Generated file names
 CNN_HEADER_NAME = "cnn_layout.h"
@@ -238,11 +240,19 @@ def out_dim(size, kernel, padding, stride):
     return (total // stride) + 1
 
 
-def recommend_loss(activations):
+def recommend_loss(activations, task="classification", explicit_loss=None):
     """Return the recommended loss for the dense head."""
-    if not activations or str(activations[-1]).upper() != "SOFTMAX":
+    if explicit_loss:
+        return explicit_loss
+    if activations and str(activations[-1]).upper() == "SOFTMAX":
+        return "LOSS_CROSS_ENTROPY"
+    if (
+        task == "classification"
+        and activations
+        and str(activations[-1]).upper() == "SIGMOID"
+    ):
         return "LOSS_MSE"
-    return "LOSS_CROSS_ENTROPY"
+    return "LOSS_MSE"
 
 
 def default_output_activation(task, n_outputs):
@@ -252,11 +262,110 @@ def default_output_activation(task, n_outputs):
     return "LINEAR"
 
 
+def default_af_args(act, neurons):
+    """Return the default AF args list for an activation and layer size."""
+    if act == "PRELU":
+        return [0.01] * neurons
+    init, _ = AF_ARGS_INIT.get(act, ("{0.0f}", 1))
+    inner = init.strip("{}")
+    return [float(x.strip().removesuffix("f")) for x in inner.split(",")]
+
+
+def af_args_editable(act):
+    """Return True when AF args are a meaningful user parameter."""
+    return act in AF_ARGS_EDITABLE
+
+
+def format_af_args(values):
+    """Format AF args as a comma-separated string for UI/CLI display."""
+    return ", ".join(format(v, ".6g") for v in values)
+
+
+def parse_af_args_text(text, act, neurons, label):
+    """Parse a comma-separated AF args string for one layer."""
+    raw = str(text).strip()
+    if not raw or raw.lower() == "default":
+        return default_af_args(act, neurons)
+    parts = [p for p in raw.replace(";", ",").split(",") if p.strip()]
+    if not parts:
+        raise ValueError(f"{label}: AF args must list at least one number.")
+    values = []
+    for part in parts:
+        try:
+            value = float(part.strip())
+        except ValueError as exc:
+            raise ValueError(f"{label}: AF args must be numbers.") from exc
+        if not math.isfinite(value):
+            raise ValueError(f"{label}: AF args must be finite numbers.")
+        values.append(value)
+    _validate_af_args_values(values, act, neurons, label)
+    return values
+
+
+def _validate_af_args_values(values, act, neurons, label):
+    """Validate AF args length/values for one layer."""
+    if not values:
+        raise ValueError(f"{label}: AF args must list at least one number.")
+    if act == "PRELU" and len(values) != neurons:
+        raise ValueError(
+            f"{label}: PRELU needs {neurons} AF args (one per neuron), got {len(values)}."
+        )
+    if act == "SOFTMAX" and len(values) < 2:
+        raise ValueError(f"{label}: SOFTMAX needs at least 2 AF args.")
+
+
+def normalize_af_args(af_args, activations, layers):
+    """Validate and normalize AF args for dense hidden/output layers."""
+    n_pages = len(activations)
+    if af_args is None:
+        return [
+            default_af_args(act, layers[i + 1]) for i, act in enumerate(activations)
+        ]
+    if not isinstance(af_args, list) or len(af_args) != n_pages:
+        raise ValueError("AF args count must match dense hidden+output layers.")
+    out = []
+    for i, (act, item) in enumerate(zip(activations, af_args), 1):
+        neurons = layers[i]
+        label = f"Dense layer {i} ({act})"
+        if not isinstance(item, list) or not item:
+            raise ValueError(f"{label}: AF args must be a non-empty list of numbers.")
+        values = []
+        for value in item:
+            number = _coerce_float(value)
+            if number is None:
+                raise ValueError(f"{label}: AF args must be finite numbers.")
+            values.append(number)
+        _validate_af_args_values(values, act, neurons, label)
+        out.append(values)
+    return out
+
+
+def parse_af_args_spec(text, activations, layers):
+    """Parse --af-args from JSON or ';'/' ,' separated layer values."""
+    raw = text.strip()
+    if raw.startswith("["):
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"--af-args is not valid JSON: {exc}") from exc
+        return normalize_af_args(data, activations, layers)
+    segments = raw.split(";")
+    if len(segments) != len(activations):
+        raise ValueError(
+            f"--af-args needs {len(activations)} layer entries separated by ';'."
+        )
+    values = []
+    for i, (seg, act) in enumerate(zip(segments, activations), 1):
+        neurons = layers[i]
+        values.append(parse_af_args_text(seg, act, neurons, f"Dense layer {i} ({act})"))
+    return values
+
+
 def parse_dense_spec(data):
     """Read and validate the MLP-style dense head keys from a layout dict.
 
     Returns a dict with keys: layers, activations, learning_rates,
-    momentums, lr_bases, task, loss.
+    momentums, lr_bases, af_args, task, loss.
     """
     raw_layers = data.get("layers")
     if not isinstance(raw_layers, list) or len(raw_layers) < 2:
@@ -309,6 +418,29 @@ def parse_dense_spec(data):
         lr_bases = _json_numbers(
             data, "lr_bases", n_pages, 0.0, lambda v: v >= 0, "a number >= 0"
         )
+    raw_af_args = data.get("af_args")
+    if raw_af_args is None:
+        af_args = [
+            default_af_args(act, layers[i + 1]) for i, act in enumerate(activations)
+        ]
+    else:
+        if not isinstance(raw_af_args, list) or len(raw_af_args) != n_pages:
+            raise ValueError(
+                f'"af_args" must list {n_pages} entries (hidden layers, then output).'
+            )
+        af_args = []
+        for i, (act, item) in enumerate(zip(activations, raw_af_args), 1):
+            label = f'"af_args" dense layer {i} ({act})'
+            if not isinstance(item, list) or not item:
+                raise ValueError(f"{label} must be a non-empty list of numbers.")
+            values = []
+            for value in item:
+                number = _json_float(value)
+                if number is None:
+                    raise ValueError(f"{label} must contain only finite numbers.")
+                values.append(number)
+            _validate_af_args_values(values, act, layers[i], label)
+            af_args.append(values)
     loss = data.get("loss", "auto")
     if isinstance(loss, str) and loss.strip().lower() == "auto":
         loss = None
@@ -320,6 +452,7 @@ def parse_dense_spec(data):
         "learning_rates": learning_rates,
         "momentums": momentums,
         "lr_bases": lr_bases,
+        "af_args": af_args,
         "task": task,
         "loss": loss,
     }
@@ -449,7 +582,7 @@ def build_plan(
     if not isinstance(dense_layers, dict):
         raise TypeError(
             "build_plan expects a dense head spec dictionary with 'layers', "
-            "'activations', 'learning_rates', 'momentums' and 'lr_bases'."
+            "'activations', 'learning_rates', 'momentums', 'lr_bases' and 'af_args'."
         )
     spec = parse_dense_spec(dense_layers)
     feature_len = shape[0] * shape[1] * shape[2]
@@ -467,7 +600,9 @@ def build_plan(
         lr = spec["learning_rates"][i]
         mom = spec["momentums"][i]
         lr_base = spec["lr_bases"][i]
-        af_args_init, af_args_len = AF_ARGS_INIT[af]
+        args = spec["af_args"][i]
+        af_args_init = "{" + ", ".join(f"{v:.9g}f" for v in args) + "}"
+        af_args_len = len(args)
         dense.append(
             {
                 "neurons": neurons,
@@ -478,6 +613,7 @@ def build_plan(
                 "momentum": mom,
                 "af_args_init": af_args_init,
                 "af_args_len": af_args_len,
+                "af_args": list(args),
             }
         )
         dense_in = neurons
@@ -590,11 +726,16 @@ def estimate_cnn_bytes(input_shape, stages, dense):
     return total * 4
 
 
-def plan_warnings(input_shape, stages, dense):
+def plan_warnings(input_shape, stages, dense, task="classification", loss_type=None):
     """Return plain-language warnings for a validated CNN plan."""
     warnings = []
     last_af = dense[-1]["af"] if dense else "LINEAR"
-    if last_af != "SOFTMAX":
+    resolved_loss = recommend_loss([d["af"] for d in dense], task, loss_type)
+    if last_af == "SOFTMAX" and resolved_loss != "LOSS_CROSS_ENTROPY":
+        warnings.append("SOFTMAX output usually pairs with LOSS_CROSS_ENTROPY.")
+    if resolved_loss == "LOSS_CROSS_ENTROPY" and last_af != "SOFTMAX":
+        warnings.append("LOSS_CROSS_ENTROPY is intended for a SOFTMAX output layer.")
+    if last_af != "SOFTMAX" and task == "classification":
         warnings.append(
             f"Output activation is {last_af}; classification usually uses SOFTMAX with cross-entropy."
         )
@@ -1103,6 +1244,7 @@ def print_plan_summary(input_shape, stages, dense):
 #   "learning_rates": [0.005, 0.01],
 #   "momentums": [0.0, 0.0],
 #   "lr_bases": [0.005, 0.01],
+#   "af_args": [[0.0], [0.0, 0.0]],
 #   "task": "classification",
 #   "loss": "auto",
 #   "momentum": 0.0,
@@ -1112,8 +1254,8 @@ def print_plan_summary(input_shape, stages, dense):
 #
 # "input_shape" is [channels, height, width]; "padding" is "same", "valid" or a
 # pair such as [1, 1]. "input_shape" and "cnn_stages" are required; "layers",
-# "activations", "learning_rates", "momentums" and "lr_bases" are the dense
-# head (MLP-style, same keys as generate_mlp_layout.py) and default as shown.
+# "activations", "learning_rates", "momentums", "lr_bases" and "af_args" are the
+# dense head (MLP-style, same keys as generate_mlp_layout.py) and default as shown.
 def _json_int(value):
     """Whole number from a JSON value (8 or 8.0), else None."""
     if isinstance(value, bool):
@@ -1372,6 +1514,7 @@ def layout_from_dict(data):
         "learning_rates": spec["learning_rates"],
         "momentums": spec["momentums"],
         "lr_bases": spec["lr_bases"],
+        "af_args": spec["af_args"],
         "task": spec["task"],
         "loss": spec["loss"],
         "momentum": training["momentum"],
@@ -1420,13 +1563,20 @@ def layout_to_dict(data):
             )
     if not all(
         k in data
-        for k in ("layers", "activations", "learning_rates", "momentums", "lr_bases")
+        for k in (
+            "layers",
+            "activations",
+            "learning_rates",
+            "momentums",
+            "lr_bases",
+            "af_args",
+        )
     ):
         data = {**data, **parse_dense_spec(data)}
     task = data.get("task", "classification")
     loss = data.get("loss")
-    if loss is None:
-        loss = recommend_loss(data["activations"])
+    if isinstance(loss, str) and loss.strip().lower() == "auto":
+        loss = None
     return {
         "type": LAYOUT_FILE_TYPE,
         "version": LAYOUT_FILE_VERSION,
@@ -1437,6 +1587,7 @@ def layout_to_dict(data):
         "learning_rates": [float(v) for v in data["learning_rates"]],
         "momentums": [float(v) for v in data["momentums"]],
         "lr_bases": [float(v) for v in data["lr_bases"]],
+        "af_args": [[float(v) for v in row] for row in data["af_args"]],
         "task": task,
         "loss": loss or "auto",
         "lr_decay": float(data["lr_decay"]),
@@ -1539,14 +1690,21 @@ def prompt_easy():
     """Run the beginner-friendly interactive layout wizard."""
     print("\nEasy setup (recommended for beginners)")
     print("Answer a few questions and I will propose a suitable CNN layout.\n")
+    task = _ask_choice("Task", ["classification", "regression"], "classification")
     color = _ask_choice("Image type", ["grayscale", "color"], "grayscale")
     h = _ask_int("Image height (pixels)", min_value=4, default=8)
     w = _ask_int("Image width (pixels)", min_value=4, default=8)
-    n_classes = _ask_int("How many classes?", min_value=2, default=3)
+    n_classes = _ask_int("How many classes/outputs?", min_value=2, default=3)
     complexity = _ask_choice("Network size", ["small", "medium", "large"], "small")
     input_shape, cnn_stages, dense_layers = recommend_topology(
         color, h, w, n_classes, complexity
     )
+    # Adjust output activation/loss default for selected task.
+    dense_layers["activations"][-1] = default_output_activation(task, n_classes)
+    dense_layers["af_args"] = [
+        default_af_args(act, dense_layers["layers"][i + 1])
+        for i, act in enumerate(dense_layers["activations"])
+    ]
     print("\nProposed layout:")
     print(f"  input:  {input_shape[0]}x{input_shape[1]}x{input_shape[2]}")
     for s in cnn_stages:
@@ -1556,11 +1714,12 @@ def prompt_easy():
             print(f"  pool:   {s['k'][0]}x{s['k'][1]}")
     for n, af in zip(dense_layers["layers"][1:], dense_layers["activations"]):
         print(f"  dense:  {n} ({af})")
-    print("  note: SOFTMAX output + CROSS_ENTROPY loss is recommended.")
+    print(f"  task:   {task}")
+    print("  note: AF args use defaults (customize with --af-args or JSON/Flet UI).")
     if _ask_choice("Use this proposal?", ["y", "n"], "y") != "y":
         print("\nSwitching to manual setup.\n")
         return prompt_manual()
-    return input_shape, cnn_stages, dense_layers, 0.0, 1.0, 1.0
+    return input_shape, cnn_stages, dense_layers, 0.0, 1.0, 1.0, task, None
 
 
 def prompt_manual():
@@ -1612,13 +1771,18 @@ def prompt_manual():
     )
     lr_decay = _ask_float("LR decay (1 = constant)", 1.0, min_exclusive=0.0)
     lr_multiplier = _ask_float("LR multiplier (1 = unchanged)", 1.0, min_exclusive=0.0)
-    print("\nDense head (classification)")
+    task = _ask_choice("Task", ["classification", "regression"], "classification")
+    print(f"\nDense head ({task})")
     hidden_neurons = _ask_int("Hidden dense neurons", min_value=1, default=16)
     hidden_af = _ask_activation(
         "Hidden dense activation", "GELU", DENSE_ACTIVATIONS - {"SOFTMAX"}
     )
     hidden_lr = _ask_float("Hidden dense learning rate", 0.005, min_value=0.0)
-    output_af = _ask_activation("Output activation", "SOFTMAX", DENSE_ACTIVATIONS)
+    output_af = _ask_activation(
+        "Output activation",
+        default_output_activation(task, n_classes),
+        DENSE_ACTIVATIONS,
+    )
     output_lr = _ask_float("Output learning rate", 0.01, min_value=0.0)
     c_in = 1 if color == "grayscale" else 3
     input_shape = (c_in, h, w)
@@ -1630,7 +1794,20 @@ def prompt_manual():
         "momentums": [momentum, momentum],
         "lr_bases": [hidden_lr, output_lr],
     }
-    return input_shape, cnn_stages, dense_layers, momentum, lr_decay, lr_multiplier
+    dense_layers["af_args"] = [
+        default_af_args(act, dense_layers["layers"][i + 1])
+        for i, act in enumerate(dense_layers["activations"])
+    ]
+    return (
+        input_shape,
+        cnn_stages,
+        dense_layers,
+        momentum,
+        lr_decay,
+        lr_multiplier,
+        task,
+        None,
+    )
 
 
 # ------------------------------------------------------------------------------
@@ -1999,6 +2176,11 @@ if FLET_AVAILABLE:
             self.args = args
             # ---- model state -------------------------------------------------
             preset = PRESETS["shapes"]
+            self.task_name = getattr(args, "task", None) or preset.get(
+                "task", "classification"
+            )
+            loss = getattr(args, "loss", None)
+            self.loss_choice = "auto" if loss in (None, "auto") else loss
             self.image_type = "grayscale"
             self.image_h = "8"
             self.image_w = "8"
@@ -2030,6 +2212,8 @@ if FLET_AVAILABLE:
             self.h_view = None
             self.c_view = None
             self.file_picker = None
+            self.task_dd = None
+            self.loss_dd = None
             self.image_type_dd = None
             self.image_h_field = None
             self.image_w_field = None
@@ -2039,7 +2223,7 @@ if FLET_AVAILABLE:
             self.lr_mult_field = None
             self.output_dir_field = None
             self.left_panel = None
-            self.left_panel_width = 820
+            self.left_panel_width = 900
             self.main_row = None
             self._preview_task = None
 
@@ -2097,6 +2281,14 @@ if FLET_AVAILABLE:
         @staticmethod
         def _dense_rows_from_specs(spec):
             """Convert dense head spec entries into UI row state."""
+            af_args = spec.get("af_args")
+            if af_args is None:
+                af_args = [
+                    default_af_args(
+                        str(spec["activations"][i]).upper(), spec["layers"][i + 1]
+                    )
+                    for i in range(len(spec["layers"]) - 1)
+                ]
             return [
                 {
                     "neurons": str(spec["layers"][i + 1]),
@@ -2104,6 +2296,7 @@ if FLET_AVAILABLE:
                     "lr": str(spec["learning_rates"][i]),
                     "momentum": str(spec["momentums"][i]),
                     "lr_base": str(spec["lr_bases"][i]),
+                    "af_args": format_af_args(af_args[i]),
                 }
                 for i in range(len(spec["layers"]) - 1)
             ]
@@ -2119,6 +2312,9 @@ if FLET_AVAILABLE:
             self.momentum_text = str(data["momentum"])
             self.lr_decay_text = str(data["lr_decay"])
             self.lr_mult_text = str(data["lr_multiplier"])
+            self.task_name = data.get("task", "classification")
+            loss = data.get("loss")
+            self.loss_choice = "auto" if loss in (None, "auto") else loss
             n_out = data["layers"][-1]
             if 2 <= n_out <= MAX_CLASSES:
                 self.classes_text = str(n_out)
@@ -2151,6 +2347,7 @@ if FLET_AVAILABLE:
                 "lr": "0.01",
                 "momentum": "0.0",
                 "lr_base": "0.01",
+                "af_args": format_af_args(default_af_args("GELU", 16)),
             }
 
         # ---- build -----------------------------------------------------------
@@ -2179,6 +2376,34 @@ if FLET_AVAILABLE:
                 ],
                 spacing=0,
             )
+            cnn_color = ft.Colors.CYAN_300
+            common_color = ft.Colors.AMBER_300
+            dense_color = ft.Colors.GREEN_300
+            self.task_dd = make_dropdown(
+                label="Task",
+                value=self.task_name,
+                width=190,
+                options=[
+                    ft.dropdown.Option("classification", "Classification"),
+                    ft.dropdown.Option("regression", "Regression"),
+                ],
+                on_select=self._on_task_change,
+                label_style=ft.TextStyle(color=common_color),
+                border_color=common_color,
+            )
+            self.loss_dd = make_dropdown(
+                label="Loss",
+                value=self.loss_choice,
+                width=210,
+                options=[
+                    ft.dropdown.Option("auto", "Auto"),
+                    ft.dropdown.Option("LOSS_MSE", "MSE"),
+                    ft.dropdown.Option("LOSS_CROSS_ENTROPY", "Cross-entropy"),
+                ],
+                on_select=self._on_loss_change,
+                label_style=ft.TextStyle(color=common_color),
+                border_color=common_color,
+            )
             self.image_type_dd = make_dropdown(
                 label="Image type",
                 value=self.image_type,
@@ -2190,45 +2415,61 @@ if FLET_AVAILABLE:
                 on_select=lambda e: self._set_and_preview(
                     "image_type", e.control.value
                 ),
+                label_style=ft.TextStyle(color=cnn_color),
+                border_color=cnn_color,
             )
             self.image_h_field = make_text_field(
                 label="Height",
                 value=self.image_h,
                 width=90,
                 on_change=self._on_simple_change,
+                label_style=ft.TextStyle(color=cnn_color),
+                border_color=cnn_color,
             )
             self.image_w_field = make_text_field(
                 label="Width",
                 value=self.image_w,
                 width=90,
                 on_change=self._on_simple_change,
+                label_style=ft.TextStyle(color=cnn_color),
+                border_color=cnn_color,
             )
             self.classes_field = make_text_field(
                 label="Classes",
                 value=self.classes_text,
                 width=90,
                 on_change=self._on_simple_change,
+                label_style=ft.TextStyle(color=common_color),
+                border_color=common_color,
             )
             self.momentum_field = make_text_field(
                 label="Momentum",
                 value=self.momentum_text,
                 width=110,
                 on_change=self._on_simple_change,
+                label_style=ft.TextStyle(color=common_color),
+                border_color=common_color,
             )
             self.lr_decay_field = make_text_field(
                 label="LR decay",
                 value=self.lr_decay_text,
                 width=110,
                 on_change=self._on_simple_change,
+                label_style=ft.TextStyle(color=common_color),
+                border_color=common_color,
             )
             self.lr_mult_field = make_text_field(
                 label="LR multiplier",
                 value=self.lr_mult_text,
                 width=110,
                 on_change=self._on_simple_change,
+                label_style=ft.TextStyle(color=common_color),
+                border_color=common_color,
             )
             top_row = ft.Row(
                 [
+                    self.task_dd,
+                    self.loss_dd,
                     self.image_type_dd,
                     self.image_h_field,
                     self.image_w_field,
@@ -2239,6 +2480,15 @@ if FLET_AVAILABLE:
                 ],
                 spacing=10,
                 wrap=True,
+            )
+            legend = ft.Row(
+                [
+                    ft.Text("Legend:", size=11, color=ft.Colors.GREY_400),
+                    ft.Text("Cyan: CNN-only", size=11, color=cnn_color),
+                    ft.Text("Amber: common", size=11, color=common_color),
+                    ft.Text("Green: MLP/dense", size=11, color=dense_color),
+                ],
+                spacing=12,
             )
             self.stage_rows_column = ft.Column(
                 spacing=4, scroll=ft.ScrollMode.AUTO, expand=True
@@ -2266,6 +2516,7 @@ if FLET_AVAILABLE:
                             style=BUTTON_CURSOR,
                         ),
                     ],
+                    title_color=cnn_color,
                 ),
                 "dense": self._make_section(
                     "dense",
@@ -2277,10 +2528,12 @@ if FLET_AVAILABLE:
                             "+ Dense", on_click=self._add_dense, style=BUTTON_CURSOR
                         )
                     ],
+                    title_color=dense_color,
                 ),
             }
             left_content = ft.Column(
                 [
+                    legend,
                     self.sections["stages"]["view"],
                     self.sections["dense"]["view"],
                     ft.Container(
@@ -2291,7 +2544,7 @@ if FLET_AVAILABLE:
                 ],
                 spacing=6,
                 expand=True,
-                width=760,
+                width=840,
             )
             self.left_panel = ft.Container(
                 content=ft.Row(
@@ -2452,7 +2705,9 @@ if FLET_AVAILABLE:
             self._schedule_preview()
 
         # ---- accordion sections ----------------------------------------------
-        def _make_section(self, key, title, hint, rows_column, buttons):
+        def _make_section(
+            self, key, title, hint, rows_column, buttons, title_color=None
+        ):
             """One accordion section: a clickable header plus a collapsible body."""
             arrow = ft.Text("▾", size=12, width=16, color=ft.Colors.GREY_400)
             count = ft.Text("", size=11, color=ft.Colors.GREY_500)
@@ -2460,7 +2715,9 @@ if FLET_AVAILABLE:
                 content=ft.Row(
                     [
                         arrow,
-                        ft.Text(title, size=14, weight=ft.FontWeight.BOLD),
+                        ft.Text(
+                            title, size=14, weight=ft.FontWeight.BOLD, color=title_color
+                        ),
                         count,
                     ],
                     spacing=8,
@@ -2839,14 +3096,17 @@ if FLET_AVAILABLE:
             row = self.dense_rows[i]
             last = len(self.dense_rows) - 1
             name = "Output" if i == last else f"Hidden {i + 1}"
+            dense_color = ft.Colors.GREEN_300
             neurons = make_text_field(
                 label="Neurons",
                 value=row["neurons"],
                 width=170,
                 content_padding=8,
                 text_size=12,
-                on_change=lambda e, idx=i: self._set_dense(
-                    idx, "neurons", e.control.value
+                label_style=ft.TextStyle(color=dense_color),
+                border_color=dense_color,
+                on_change=lambda e, idx=i: self._set_dense_neurons(
+                    idx, e.control.value
                 ),
             )
             act = make_dropdown(
@@ -2856,7 +3116,23 @@ if FLET_AVAILABLE:
                 text_size=12,
                 content_padding=8,
                 options=[ft.dropdown.Option(a) for a in sorted(DENSE_ACTIVATIONS)],
-                on_select=lambda e, idx=i: self._set_dense(idx, "act", e.control.value),
+                label_style=ft.TextStyle(color=dense_color),
+                border_color=dense_color,
+                on_select=lambda e, idx=i: self._set_dense_act(idx, e.control.value),
+            )
+            af_args = make_text_field(
+                label="AF args",
+                value=row.get("af_args", ""),
+                width=170,
+                content_padding=8,
+                text_size=12,
+                label_style=ft.TextStyle(color=dense_color),
+                border_color=dense_color,
+                disabled=not af_args_editable(row.get("act", "GELU")),
+                hint_text="default",
+                on_change=lambda e, idx=i: self._set_dense(
+                    idx, "af_args", e.control.value
+                ),
             )
             lr = make_text_field(
                 label="LR",
@@ -2864,6 +3140,8 @@ if FLET_AVAILABLE:
                 width=170,
                 content_padding=8,
                 text_size=12,
+                label_style=ft.TextStyle(color=dense_color),
+                border_color=dense_color,
                 on_change=lambda e, idx=i: self._set_dense(idx, "lr", e.control.value),
             )
             momentum = make_text_field(
@@ -2873,6 +3151,8 @@ if FLET_AVAILABLE:
                 width=170,
                 content_padding=8,
                 text_size=12,
+                label_style=ft.TextStyle(color=dense_color),
+                border_color=dense_color,
                 on_change=lambda e, idx=i: self._set_dense(
                     idx, "momentum", e.control.value
                 ),
@@ -2884,6 +3164,8 @@ if FLET_AVAILABLE:
                 width=170,
                 content_padding=8,
                 text_size=12,
+                label_style=ft.TextStyle(color=dense_color),
+                border_color=dense_color,
                 on_change=lambda e, idx=i: self._set_dense(
                     idx, "lr_base", e.control.value
                 ),
@@ -2895,6 +3177,7 @@ if FLET_AVAILABLE:
                     [
                         self._tree_child(neurons),
                         self._tree_child(act),
+                        self._tree_child(af_args),
                         self._tree_child(lr),
                         self._tree_child(momentum),
                         self._tree_child(lr_base),
@@ -2902,6 +3185,7 @@ if FLET_AVAILABLE:
                 )
             children.append(
                 self._tree_note(
+                    "AF args: editable for LEAKY_RELU/ELU/PRELU; others use defaults. "
                     "Leave momentum or LR base blank to use the global value."
                 )
             )
@@ -2920,6 +3204,16 @@ if FLET_AVAILABLE:
         def _set_and_preview(self, name, value):
             """Set a state attribute and refresh the preview."""
             setattr(self, name, value)
+            self._schedule_preview()
+
+        def _on_task_change(self, e):
+            """Handle task selection changes."""
+            self.task_name = e.control.value
+            self._schedule_preview()
+
+        def _on_loss_change(self, e):
+            """Handle loss selection changes."""
+            self.loss_choice = e.control.value
             self._schedule_preview()
 
         def _on_simple_change(self, e):
@@ -2943,6 +3237,41 @@ if FLET_AVAILABLE:
             """Update one dense-layer property and refresh the preview."""
             if i < len(self.dense_rows) and isinstance(value, str):
                 self.dense_rows[i][key] = value
+            self._schedule_preview()
+
+        def _set_dense_neurons(self, i, value):
+            """Update dense neuron count and reset AF args default when appropriate."""
+            if i >= len(self.dense_rows) or not isinstance(value, str):
+                return
+            row = self.dense_rows[i]
+            old_neurons = _to_int(row.get("neurons")) or 1
+            row["neurons"] = value
+            new_neurons = _to_int(value)
+            act = str(row.get("act", "GELU")).upper()
+            if new_neurons and new_neurons > 0:
+                old_default = format_af_args(default_af_args(act, old_neurons))
+                if row.get("af_args", "") == old_default or not af_args_editable(act):
+                    row["af_args"] = format_af_args(default_af_args(act, new_neurons))
+            self._rebuild_dense_nodes()
+            self._schedule_preview()
+
+        def _set_dense_act(self, i, value):
+            """Update dense activation and reset AF args default when appropriate."""
+            if i >= len(self.dense_rows) or not isinstance(value, str):
+                return
+            row = self.dense_rows[i]
+            old_act = str(row.get("act", "GELU")).upper()
+            new_act = value.upper()
+            neurons = _to_int(row.get("neurons")) or 1
+            old_default = format_af_args(default_af_args(old_act, neurons))
+            row["act"] = new_act
+            if (
+                row.get("af_args", "") == old_default
+                or not af_args_editable(old_act)
+                or not af_args_editable(new_act)
+            ):
+                row["af_args"] = format_af_args(default_af_args(new_act, neurons))
+            self._rebuild_dense_nodes()
             self._schedule_preview()
 
         def _add_stage(self, kind):
@@ -3149,6 +3478,7 @@ if FLET_AVAILABLE:
             learning_rates = []
             momentums = []
             lr_bases = []
+            af_args = []
             last = len(self.dense_rows) - 1
             for i, row in enumerate(self.dense_rows):
                 label = (
@@ -3183,6 +3513,13 @@ if FLET_AVAILABLE:
                 if lr_base_text and (layer_lr_base is None or layer_lr_base < 0):
                     errors.append(f"{label}: LR base must be a number >= 0.")
                     layer_lr_base = lr
+                try:
+                    af_args.append(
+                        parse_af_args_text(row.get("af_args", ""), af, neurons, label)
+                    )
+                except ValueError as exc:
+                    errors.append(str(exc))
+                    af_args.append(default_af_args(af, neurons))
                 layers.append(neurons)
                 activations.append(af)
                 learning_rates.append(lr)
@@ -3201,6 +3538,7 @@ if FLET_AVAILABLE:
                 "learning_rates": learning_rates,
                 "momentums": momentums,
                 "lr_bases": lr_bases,
+                "af_args": af_args,
             }
             try:
                 stages, dense, _final_shape = build_plan(
@@ -3213,6 +3551,8 @@ if FLET_AVAILABLE:
                 )
             except ValueError as exc:
                 return None, [str(exc)]
+            explicit_loss = None if self.loss_choice == "auto" else self.loss_choice
+            loss_type = recommend_loss(activations, self.task_name, explicit_loss)
             weight_count = sum(
                 stage["w_len"] for stage in stages if stage["kind"] == "conv"
             ) + sum(layer["neurons"] * (layer["in_len"] + 1) for layer in dense)
@@ -3224,8 +3564,10 @@ if FLET_AVAILABLE:
                 "learning_rates": learning_rates,
                 "momentums": momentums,
                 "lr_bases": lr_bases,
-                "task": getattr(self, "task_name", "classification"),
-                "loss": recommend_loss(activations),
+                "af_args": af_args,
+                "task": self.task_name,
+                "loss": loss_type,
+                "loss_choice": self.loss_choice,
                 "stages": stages,
                 "dense": dense,
                 "momentum": momentum,
@@ -3233,7 +3575,9 @@ if FLET_AVAILABLE:
                 "lr_multiplier": lr_multiplier,
                 "weight_count": weight_count,
                 "bytes": estimate_cnn_bytes(input_shape, stages, dense),
-                "warnings": plan_warnings(input_shape, stages, dense),
+                "warnings": plan_warnings(
+                    input_shape, stages, dense, self.task_name, explicit_loss
+                ),
             }, []
 
         def _schedule_preview(self):
@@ -3280,9 +3624,14 @@ if FLET_AVAILABLE:
             c_in, h_in, w_in = params["input_shape"]
             n_conv = sum(1 for s in params["stages"] if s["kind"] == "conv")
             n_pool = sum(1 for s in params["stages"] if s["kind"] == "pool")
+            origin = (
+                "chosen by you"
+                if params.get("loss_choice", "auto") != "auto"
+                else "recommended"
+            )
             lines = [
                 "✔ Ready: use Generate, Open, or Save buttons below.",
-                f"Loss: {params['loss']} (from output activation)",
+                f"Task: {params['task']} · Loss: {params['loss']} ({origin})",
                 f"Input {c_in}x{h_in}x{w_in} · {n_conv} conv, {n_pool} pool, {len(params['dense'])} dense layers",
                 f"{params['weight_count']:,} weights · about {params['bytes'] / 1024:,.1f} KiB static float data",
             ]
@@ -3464,6 +3813,10 @@ if FLET_AVAILABLE:
             self.momentum_field.value = self.momentum_text
             self.lr_decay_field.value = self.lr_decay_text
             self.lr_mult_field.value = self.lr_mult_text
+            if self.task_dd:
+                self.task_dd.value = self.task_name
+            if self.loss_dd:
+                self.loss_dd.value = self.loss_choice
             self._rebuild_stage_nodes(reset=True)
             self._rebuild_dense_nodes(reset=True)
             self._schedule_preview()
@@ -3495,7 +3848,12 @@ if FLET_AVAILABLE:
 
         def _write_layout(self, params, path):
             """Write layout parameters to a JSON file."""
-            data = layout_to_dict(params)
+            save_params = dict(params)
+            if save_params.get("loss_choice", "auto") == "auto":
+                save_params["loss"] = None
+            else:
+                save_params["loss"] = save_params.get("loss_choice")
+            data = layout_to_dict(save_params)
             try:
                 os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
                 save_layout_file(path, data)
@@ -3810,13 +4168,42 @@ def main():
         help="Comma-separated momentums for dense layers, in order.",
     )
     parser.add_argument(
+        "--dense-activations",
+        metavar="LIST",
+        default=None,
+        help="Comma-separated dense activations (hidden layers, then output), in order.",
+    )
+    parser.add_argument(
+        "--af-args",
+        metavar="SPEC",
+        default=None,
+        help=(
+            "Dense-head AF args (MLP-style). JSON list of lists "
+            "(e.g. '[[0.2],[0.0,0.0]]') or ';'-separated layers with ',' values "
+            "(e.g. 'default;0.0,0.0'). Applies to dense layers only."
+        ),
+    )
+    parser.add_argument(
+        "--task",
+        choices=["classification", "regression"],
+        default=None,
+        help="Task hint for defaults/loss recommendation (default: classification).",
+    )
+    parser.add_argument(
+        "--loss",
+        choices=["auto", "LOSS_MSE", "LOSS_CROSS_ENTROPY"],
+        default=None,
+        help="Dense-head loss; 'auto' infers it (default: auto).",
+    )
+    parser.add_argument(
         "--load",
         metavar="FILE",
         help=(
             "Read the network parameters from a JSON file (see --save). Opens the "
             "interactive UI with them, or generates the C files directly when no "
-            "UI is available. --momentum, --lr-decay and --lr-multiplier override "
-            "the file; --conv-* and --dense-* lists override individual layers."
+            "UI is available. CLI options override file values (--task/--loss/"
+            "--af-args/--dense-activations, momentum/lr-decay/lr-multiplier, "
+            "and --conv-* / --dense-* lists)."
         ),
     )
     parser.add_argument(
@@ -3851,6 +4238,18 @@ def main():
     dense_momentums = _optional_float_list(
         args.dense_momentums, "--dense-momentums", parser
     )
+    dense_activations = None
+    if args.dense_activations is not None:
+        dense_activations = [
+            a.strip().upper() for a in args.dense_activations.split(",")
+        ]
+        if not dense_activations or any(
+            a not in DENSE_ACTIVATIONS for a in dense_activations
+        ):
+            parser.error(
+                "--dense-activations must be a comma-separated list from: "
+                + ", ".join(sorted(DENSE_ACTIVATIONS))
+            )
     modes = sum(bool(x) for x in (args.preset, args.cli, args.manual, args.load))
     if modes > 1:
         parser.error("choose only one of --preset, --cli/--wizard, --manual, --load")
@@ -3861,12 +4260,37 @@ def main():
         except ValueError as exc:
             parser.error(str(exc))
         # Options given explicitly on the command line win over the file.
+        if args.task is not None:
+            loaded["task"] = args.task
+        if args.loss is not None:
+            loaded["loss"] = None if args.loss == "auto" else args.loss
         if args.momentum is not None:
             loaded["momentum"] = args.momentum
         if args.lr_decay is not None:
             loaded["lr_decay"] = args.lr_decay
         if args.lr_multiplier is not None:
             loaded["lr_multiplier"] = args.lr_multiplier
+        if dense_activations is not None:
+            if len(dense_activations) != len(loaded["activations"]):
+                parser.error(
+                    f"--dense-activations needs {len(loaded['activations'])} values"
+                )
+            loaded["activations"] = dense_activations
+            if args.af_args is None:
+                loaded["af_args"] = [
+                    default_af_args(act, loaded["layers"][i + 1])
+                    for i, act in enumerate(loaded["activations"])
+                ]
+        if args.af_args is not None:
+            try:
+                loaded["af_args"] = parse_af_args_spec(
+                    args.af_args, loaded["activations"], loaded["layers"]
+                )
+            except ValueError as exc:
+                parser.error(str(exc))
+        loaded["af_args"] = normalize_af_args(
+            loaded.get("af_args"), loaded["activations"], loaded["layers"]
+        )
     if loaded and any(
         value is not None
         for value in (
@@ -3891,6 +4315,7 @@ def main():
                 "learning_rates",
                 "momentums",
                 "lr_bases",
+                "af_args",
             )
         }
         (
@@ -3923,6 +4348,7 @@ def main():
         loaded["learning_rates"] = spec["learning_rates"]
         loaded["momentums"] = spec["momentums"]
         loaded["lr_bases"] = spec["lr_bases"]
+        loaded["af_args"] = spec["af_args"]
     if (modes == 0 or loaded) and flet_available(
         "the layout file" if loaded else "the shapes preset"
     ):
@@ -3934,6 +4360,8 @@ def main():
         run_flet(args, loaded)
         return
     print("CNN Layout Generator (.h/.c)")
+    task = args.task or "classification"
+    explicit_loss = None if (args.loss is None or args.loss == "auto") else args.loss
     if args.manual:
         (
             input_shape,
@@ -3942,6 +4370,8 @@ def main():
             momentum,
             lr_decay,
             lr_multiplier,
+            task,
+            explicit_loss,
         ) = prompt_manual()
     elif args.cli:
         (
@@ -3951,6 +4381,8 @@ def main():
             momentum,
             lr_decay,
             lr_multiplier,
+            task,
+            explicit_loss,
         ) = prompt_easy()
     elif loaded:
         input_shape = loaded["input_shape"]
@@ -3963,11 +4395,14 @@ def main():
                 "learning_rates",
                 "momentums",
                 "lr_bases",
+                "af_args",
             )
         }
         momentum = loaded["momentum"]
         lr_decay = loaded["lr_decay"]
         lr_multiplier = loaded["lr_multiplier"]
+        task = loaded.get("task", task)
+        explicit_loss = loaded.get("loss", explicit_loss)
         print(f"CNN layout generator (file: {args.load})")
     else:
         preset_name = args.preset or "shapes"
@@ -3984,10 +4419,44 @@ def main():
                 "lr_bases",
             )
         }
+        dense_layers["af_args"] = [
+            default_af_args(act, dense_layers["layers"][i + 1])
+            for i, act in enumerate(dense_layers["activations"])
+        ]
         momentum = preset["momentum"]
         lr_decay = preset["lr_decay"]
         lr_multiplier = preset["lr_multiplier"]
+        task = preset.get("task", task)
+        preset_loss = preset.get("loss")
+        explicit_loss = None if preset_loss in (None, "auto") else preset_loss
         print(f"CNN layout generator (preset: {preset_name})")
+    if args.task is not None:
+        task = args.task
+    if args.loss is not None:
+        explicit_loss = None if args.loss == "auto" else args.loss
+    if dense_activations is not None:
+        if len(dense_activations) != len(dense_layers["activations"]):
+            parser.error(
+                f"--dense-activations needs {len(dense_layers['activations'])} values"
+            )
+        dense_layers["activations"] = dense_activations
+        if args.af_args is None:
+            dense_layers["af_args"] = [
+                default_af_args(act, dense_layers["layers"][i + 1])
+                for i, act in enumerate(dense_layers["activations"])
+            ]
+    if args.af_args is not None:
+        try:
+            dense_layers["af_args"] = parse_af_args_spec(
+                args.af_args, dense_layers["activations"], dense_layers["layers"]
+            )
+        except ValueError as exc:
+            parser.error(str(exc))
+    dense_layers["af_args"] = normalize_af_args(
+        dense_layers.get("af_args"),
+        dense_layers["activations"],
+        dense_layers["layers"],
+    )
     cnn_stages, dense_layers, momentum, lr_decay, lr_multiplier = _apply_cnn_overrides(
         cnn_stages,
         dense_layers,
@@ -4013,8 +4482,8 @@ def main():
         )
     except ValueError as exc:
         parser.error(str(exc))
-    loss_type = recommend_loss([d["af"] for d in dense])
-    for warning in plan_warnings(input_shape, stages, dense):
+    loss_type = recommend_loss([d["af"] for d in dense], task, explicit_loss)
+    for warning in plan_warnings(input_shape, stages, dense, task, explicit_loss):
         print(f"Warning: {warning}")
     if args.save:
         try:
@@ -4029,8 +4498,9 @@ def main():
                         "learning_rates": dense_layers["learning_rates"],
                         "momentums": dense_layers["momentums"],
                         "lr_bases": dense_layers["lr_bases"],
-                        "task": "classification",
-                        "loss": None,
+                        "af_args": dense_layers["af_args"],
+                        "task": task,
+                        "loss": explicit_loss,
                         "momentum": momentum,
                         "lr_decay": lr_decay,
                         "lr_multiplier": lr_multiplier,
