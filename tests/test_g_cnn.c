@@ -791,6 +791,7 @@ typedef struct HybridFixture {
 
     float *input;
     float *conv_w, *conv_b, *conv_z, *conv_y, *conv_dydz, *shared_grad;
+    float *conv_vel;
     float *pool_y, *pool_dedy;
     int   *pool_argmax;
     float *p0_w, *p0_z, *p0_y, *p0_dydz, *p0_dedy, *p0_af;
@@ -813,6 +814,7 @@ static bool hybrid_fixture_create(HybridFixture *f) {
     f->conv_y      = alloc_f(32);
     f->conv_dydz   = alloc_f(32);
     f->shared_grad = alloc_f(32);
+    f->conv_vel    = alloc_f(2);
     f->pool_y      = alloc_f(8);
     f->pool_dedy   = alloc_f(8);
     f->pool_argmax = calloc(8, sizeof(int));
@@ -857,6 +859,7 @@ static bool hybrid_fixture_create(HybridFixture *f) {
     f->conv.de_dx       = (f_tensor_t){NULL, 0, 0, 0};
     f->conv.w           = (f_vector_t){f->conv_w, 2};
     f->conv.b           = (f_vector_t){f->conv_b, 2};
+    f->conv.velocity    = (f_vector_t){f->conv_vel, 2};
     f->conv.af_type     = TANH;
     f->conv.af_args.ptr = NULL;
     f->conv.af_args.len = 0;
@@ -973,6 +976,7 @@ static void hybrid_fixture_free(HybridFixture *f) {
     free(f->conv_y);
     free(f->conv_dydz);
     free(f->shared_grad);
+    free(f->conv_vel);
     free(f->pool_y);
     free(f->pool_dedy);
     free(f->pool_argmax);
@@ -1434,6 +1438,8 @@ static void test_hot_weight_update_cnn(void) {
 
         f.pages[0].velocity.ptr[0] = 0.5f;
         f.pages[1].velocity.ptr[0] = 0.5f;
+        f.conv_vel[0]              = 0.5f;
+        f.conv_vel[1]              = 0.5f;
 
         CHECK(f.cnn.Set_Weights(&f.cnn, src, total), "cnn hot: set");
         CHECK(memcmp(f.conv_w, src, sizeof(float) * (size_t)n_conv) == 0, "cnn hot: conv weights set");
@@ -1441,11 +1447,15 @@ static void test_hot_weight_update_cnn(void) {
         CHECK(memcmp(f.p0_w, src + 4, sizeof(float) * (size_t)n_p0) == 0, "cnn hot: layer 0 weights set");
         CHECK(memcmp(f.p1_w, src + 31, sizeof(float) * (size_t)n_p1) == 0, "cnn hot: layer 1 weights set");
         CHECK(f.pages[0].velocity.ptr[0] == 0.0f && f.pages[1].velocity.ptr[0] == 0.0f, "cnn hot: dense velocities cleared");
+        CHECK(f.conv_vel[0] == 0.0f && f.conv_vel[1] == 0.0f, "cnn hot: conv velocity cleared");
 
         CHECK(f.cnn.Get_Weights(&f.cnn, dst, total), "cnn hot: get");
         CHECK(memcmp(dst, src, sizeof(float) * (size_t)total) == 0, "cnn hot: get round trip");
 
         memcpy(snap, src, sizeof(float) * (size_t)total);
+
+        f.conv_vel[0] = 0.25f;
+        f.conv_vel[1] = 0.25f;
 
         CHECK(!f.cnn.Set_Weights(&f.cnn, NULL, total), "cnn hot: NULL src rejected");
         CHECK(!f.cnn.Set_Weights(&f.cnn, src, total - 1), "cnn hot: set wrong count rejected");
@@ -1458,6 +1468,7 @@ static void test_hot_weight_update_cnn(void) {
         CHECK(memcmp(f.conv_b, snap + n_conv, sizeof(float) * 2) == 0, "cnn hot: conv biases unchanged on failure");
         CHECK(memcmp(f.p0_w, snap + 4, sizeof(float) * (size_t)n_p0) == 0, "cnn hot: layer 0 unchanged on failure");
         CHECK(memcmp(f.p1_w, snap + 31, sizeof(float) * (size_t)n_p1) == 0, "cnn hot: layer 1 unchanged on failure");
+        CHECK(f.conv_vel[0] == 0.25f && f.conv_vel[1] == 0.25f, "cnn hot: conv velocity unchanged on failure");
         src[total - 1] = 0.0625f * (float)total;
 
         f.cnn.Step_Forward(&f.cnn);
@@ -1467,6 +1478,7 @@ static void test_hot_weight_update_cnn(void) {
         CHECK(memcmp(f.conv_b, snap + n_conv, sizeof(float) * 2) == 0, "cnn hot: conv biases unchanged mid-sample");
         CHECK(memcmp(f.p0_w, snap + 4, sizeof(float) * (size_t)n_p0) == 0, "cnn hot: layer 0 unchanged mid-sample");
         CHECK(memcmp(f.p1_w, snap + 31, sizeof(float) * (size_t)n_p1) == 0, "cnn hot: layer 1 unchanged mid-sample");
+        CHECK(f.conv_vel[0] == 0.25f && f.conv_vel[1] == 0.25f, "cnn hot: conv velocity unchanged mid-sample");
         CHECK(f.cnn.Get_Weights(&f.cnn, dst, total), "cnn hot: get allowed mid-sample");
         CHECK(memcmp(dst, snap, sizeof(float) * (size_t)total) == 0, "cnn hot: mid-sample get matches");
 

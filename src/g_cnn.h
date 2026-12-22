@@ -43,7 +43,8 @@
  *   convolution stages in order; same seed/layout => same initialization.
  *
  * - Hot weights: Get_Weights()/Set_Weights(). Set_Weights() is sample-boundary
- *   only and validates count + finite values before copy.
+ *   only, validates count + finite values before copy, and on success clears
+ *   every weighted layer's momentum velocity buffer.
  */
 
 // -----------------------------------------------------------------------------

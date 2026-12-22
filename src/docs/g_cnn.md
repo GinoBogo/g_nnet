@@ -70,5 +70,5 @@ if (cnn.Create(&cnn, stages, stages_len, &pages)) {
 - Configure `dense_resources` after `g_cnn_vtable()` and before `Create()`.
 - Buffer wiring is strict: stage-to-stage, stage-to-dense, and gradient chains must match.
 - Run training steps in order. Out-of-order calls are no-ops.
-- `Set_Weights()` works only at a safe sample boundary and validates all values.
+- `Set_Weights()` works only at a safe sample boundary, validates all values, and on success clears momentum velocity buffers for conv stages and dense layers.
 - The library does not allocate or free your buffers/resources.

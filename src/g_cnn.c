@@ -569,8 +569,9 @@ static bool Get_Weights(const g_cnn_t *self, float *dst, int count) {
  *
  * Hot weight update: accepted only at a sample boundary. Validates the whole
  * source buffer (exact count, all finite values) before copying into
- * convolution stages and dense head. On success clears dense head layer
- * momentum velocity buffers. On failure no weights are modified.
+ * convolution stages and dense head. On success clears the momentum velocity
+ * buffers of every weighted layer (convolution stages and dense head). On
+ * failure no weights are modified.
  *
  * @param[in,out] self   CNN network to update.
  * @param[in]     src    Source weights (same layout as Get_Weights).
@@ -602,6 +603,14 @@ static bool Set_Weights(g_cnn_t *self, const float *src, int count) {
 
                 memcpy(conv->b.ptr, src + offset, (size_t)conv->b.len * sizeof(float));
                 offset += conv->b.len;
+
+                float *velocity = conv->velocity.ptr;
+
+                if (velocity != NULL) {
+                    for (int i = 0; i < conv->velocity.len; ++i) {
+                        velocity[i] = 0.0f;
+                    }
+                }
             }
         }
 
