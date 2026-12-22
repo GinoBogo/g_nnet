@@ -8,47 +8,58 @@ It also targets space-grade MCUs for satellite applications, where a single
 core around 300 MHz is typical equipment. A long-term goal is to support
 large language models (LLMs) on such hardware.
 
-**Explicit memory ownership.** Every float buffer — page data, layer/neuron
-arrays, and momentum velocity — is caller-owned and passed in directly, and
-the library works on it in place. It never allocates, resizes, copies your
-data behind your back, or frees it; all resources must be configured before
-`Create()`. This makes memory use predictable and
-bounded, which is a hard requirement for embedded and satellite systems with
-tight resource budgets.
+**Explicit memory ownership.** Every buffer and array — page vectors, weight
+matrices, convolution tensors, layer/neuron arrays, and momentum velocity — is
+caller-owned: you pass it in, and the library works on it in place. It never
+allocates, resizes, copies your data behind your back, or frees it; all
+resources must be configured before `Create()`. This makes memory use
+predictable and bounded, which is a hard requirement for embedded and satellite
+systems with tight resource budgets.
 
 **Object-oriented C API.** Each module (neuron, layer, MLP, conv, pool, CNN)
 defines a struct holding its configuration, buffers, and a table of function
-pointers for its operations (`Create`, `Destroy`, `Step_Forward`, etc.). The
-`*_vtable()` function populates this vtable once per object instance. This gives
-polymorphism — a `g_mlp_t` calls `layer->Step_Forward()` without knowing the
-layer's activation — while staying in plain C with no compiler extensions,
-virtual tables, or hidden allocations. Objects are self-contained, trivially
-copyable, and have no constructor/destructor overhead beyond the explicit
-`Create`/`Destroy` calls you control.
+pointers — a **vtable** (virtual method table: the operations an object
+supports). The `*_vtable()` function fills this table once per object, before
+`Create()`. This gives polymorphism — the same call can run different code
+depending on the object; for example, a `g_mlp_t` calls
+`layer->Step_Forward()` without knowing the layer's activation — while staying
+in plain C with no compiler extensions or hidden allocations. The vtable is
+just a hand-filled struct of function pointers. Objects are plain,
+self-contained structs with no hidden constructor/destructor work beyond the
+explicit `Create`/`Destroy` calls you control.
 
 **On-the-fly weight replacement.** All weights of a network can be replaced
 in place with `mlp.Set_Weights(...)`, `conv.Set_Weights(...)`, or
 `cnn.Set_Weights(...)`, or one layer at a time with `layer.Set_Weights(...)` /
-`mlp.Set_Layer_Weights(...)`. Updates require a sample boundary and an exact,
-finite weight layout; failed updates change nothing. This lets a ground station
+`mlp.Set_Layer_Weights(...)`. Updates require a **sample boundary** (a point
+where no training step is half-finished) and an exact, finite weight layout;
+failed updates change nothing. A successful update also clears stored momentum
+velocity so the next training step starts fresh. This lets a ground station
 push new weights without reallocating or re-aliasing buffers.
 
-**On-device learning.** The library provides a built-in backpropagation
-algorithm, so a model can keep learning after it is already deployed. This
-matters for unmanned or remote systems such as satellites, which may need to
-adapt without a human operator on site.
+**On-device learning.** The library provides a built-in **backpropagation**
+algorithm (the method that computes how much each weight contributed to the
+error), so a model can keep learning after it is already deployed. This matters
+for unmanned or remote systems such as satellites, which may need to adapt
+without a human operator on site.
 
 ## A quick primer
 
 If you are new to neural networks, here are the basic ideas:
 
-- **Neuron** — The smallest unit in a network. A neuron takes a number
-  in, multiplies it by its own weight, adds its own bias, and then
-  passes the result through an activation function to get its output.
+- **Weight** — A number the network learns. It scales one input before the
+  neuron adds it up.
+- **Bias** — A number the network learns. It shifts a neuron's result up or
+  down.
+- **Neuron** — The smallest unit in a network. A neuron takes several numbers
+  in, multiplies each by a matching weight, adds the products and its bias, and
+  passes the result through an activation function (a curve applied to the
+  result) to get its output.
 - **Layer** — A group of neurons that all use the same input. They
   share that input and work together as one step of the network.
 - **Network** — A chain of layers. The output of one layer becomes
   the input of the next layer.
+- **Epoch** — One full pass over all the training samples.
 - **Training** — A loop. The network makes a guess, compares it with
   the correct answer, and adjusts the weights so the next guess is a
   little better.
@@ -59,50 +70,76 @@ If you are new to neural networks, here are the basic ideas:
 
 ## Core building blocks
 
-### Dense (fully connected) layers
+The library offers two top-level networks, the **MLP network** and the
+**CNN network**, built from three basic layer types: dense, convolution, and
+pooling layers. Each layer type is described first, then the two networks that
+combine them.
 
-A dense layer connects every neuron to every output of the previous layer.
-Each neuron combines all its inputs using its weights and bias, then applies
-an activation function. Dense layers work well on flat data, such as a table
-of measurements, and usually form the final decision part of a network.
+### Dense layers
+
+A **dense layer** (also called a fully connected layer) connects every neuron
+to every output of the previous layer: each neuron multiplies all its inputs
+by its weights, adds its bias, then applies an activation function. Dense
+layers work well on flat data, such as a table of measurements. They are the
+building block of the MLP network and form the final decision part (the dense
+head) of the CNN network.
 
 ### Convolution layers
 
 Convolution layers are designed for 2-D data such as images. A small filter
-slides across the input and looks for a pattern. The result is a **feature
-map** showing where that pattern appears. Each layer learns many filters,
-from simple edges and textures to more complex shapes. This lets the network
-recognize objects without hand-crafted rules.
+(also called a kernel) slides across the input and looks for a pattern. The
+result is a **feature map** — a grid showing where that pattern appears. Each
+layer learns many filters, from simple edges and textures to more complex
+shapes. This lets the network recognize objects without hand-crafted rules.
 
 ### Pooling layers
 
-Pooling layers make feature maps smaller. In **max pooling**, each small
-window is replaced by its strongest value. This cuts work and memory while
-keeping the most important information. Pooling has no weights to learn.
+Pooling layers shrink feature maps. In **max pooling**, each small window is
+replaced by its strongest value. This cuts work and memory while keeping the
+most important information. Pooling has no weights to learn.
+
+### MLP network
+
+An MLP (multilayer perceptron) is a chain of dense layers. The output of one
+layer becomes the input of the next, and the last layer produces the final
+answer. Because dense layers work well on flat data, the MLP is the natural
+choice for regression (predicting a number) and classification (choosing a
+class) on such data. See [`g_mlp`](docs/g_mlp.md).
 
 ### CNN network
 
-A convolutional neural network (CNN) stacks convolution and pooling layers,
-then passes the result to an MLP network for the final answer. This is the
-usual layout for image recognition and similar tasks.
+A CNN is an ordered list of **stages** followed by an MLP network — its
+**dense head** (the final decision part, built from dense layers) — for the
+final answer. A stage is an entry in that list: a small wrapper
+(`g_cnn_stage_t`) that records whether it is a convolution or pooling stage and
+points to the matching layer object (`g_conv_t` or `g_pool_t`). The layers are
+ordinary caller-owned objects; the CNN does not allocate or own them. It runs
+the stages in list order, passing each output to the next, then hands the
+result to the dense head. The convolution stages learn features from the 2-D
+input, while the dense head makes the decision using the same dense layers as
+a standalone MLP. This is the usual layout for image recognition and similar
+tasks. See [`g_cnn`](docs/g_cnn.md).
 
 ### Training
 
-Training is a repeated loop: make a guess, measure the error, and adjust the
+Training is a repeated loop: make a guess, measure the error with a **loss
+function** (a formula that scores how wrong the guess is), and adjust the
 weights to reduce that error. This library trains **one sample at a time**
-using stochastic gradient descent (SGD), with optional momentum and a
-decaying learning rate.
+using **SGD** (stochastic gradient descent — update the weights after every
+sample), with optional **momentum** (carry a fraction of the previous update
+into the next one) and a decaying **learning rate** (the size of each weight
+change, slowly reduced over time).
 
 ## Training order
 
 For each sample, call these steps in this exact order:
 
 1. `Step_Forward` — run the network and produce a guess.
-2. `Step_Errors` — compare the guess with the expected answer and compute
-   the error plus output gradients.
-3. `Step_Adjust` — update learning rates for the next weight change (for
-   example, apply decay).
-4. `Step_Backward` — propagate the error backwards and update the weights.
+2. `Step_Errors` — compare the guess with the expected answer, compute the
+   error, and propagate its gradient backwards through the layers/stages.
+3. `Step_Adjust` — adjust each layer's learning rate for the coming update
+   (for example, apply the decay schedule).
+4. `Step_Backward` — apply the weight updates (SGD, with momentum if enabled).
 
 Out-of-order calls are ignored. This keeps the training loop safe even if
 something is called at the wrong time.
@@ -183,36 +220,47 @@ includes a simple description and common real-world uses.
   imagery it supports land-cover and land-use mapping, separating buildings,
   vehicles, vegetation, water, and burn scars.
 
-Note: convolution layers accept only elementwise activations, so PReLU and
-Softmax cannot be used there.
+Note: convolution layers accept only elementwise activations with fixed
+parameters. PReLU is rejected because its slope is learned, and Softmax because
+it needs the whole layer. Leaky ReLU and ELU also need their fixed parameter
+(for example, alpha) supplied through `af_args`.
 
 ## Measuring error
 
-The MLP network supports two loss functions:
+The MLP network — and the CNN network through its MLP dense head — support
+two loss functions:
 
 - **Mean squared error (MSE)** — The average squared difference between the
-  guess and the correct answer. The default; suits regression.
+  guess and the correct answer. The default; suits regression (predicting a
+  number).
 - **Cross-entropy** — Measures how far predicted probabilities are from the
-  correct class. Pairs with a Softmax output for classification.
+  correct class. Pairs with a Softmax output for classification. It requires a
+  Softmax output layer; with any other output, `Step_Errors` does nothing.
 
 ## Reproducibility
 
-Weights start from random values. The library uses a global pseudo-random
-generator with optional explicit seeds, so the same seed and layout produce
-the same initial weights and results every run. This is useful for tests,
-debugging, and comparing experiments.
+Weights start from random values. The library uses one global pseudo-random
+generator (`xoshiro256**`, a repeatable number sequence) with optional explicit
+**seeds** (starting numbers).
+The same seed, layout, inputs, and sample order produce the same initial
+weights and results every run. This is useful for tests, debugging, and
+comparing experiments. `Init_Weights_Seeded()` is the reproducible choice;
+`Init_Weights()` seeds from the clock, so calls in the same second can produce
+the same weights. The generator is process-wide and not thread-safe, so
+serialize access or use one process per thread.
 
 ## Modules
 
 | File | Purpose | Used by |
 |------|---------|---------|
 | `g_mlp.*` | An MLP network made of chained layers. | `g_cnn.*` |
-| `g_cnn.*` | CNN network: convolution/pooling stages plus a dense head. | — |
+| `g_cnn.*` | CNN network: ordered conv/pool stage list plus a dense head. | — |
 | `g_conv.*` | 2-D convolution layer with training support. | `g_cnn.*` |
 | `g_pool.*` | 2-D max-pooling layer. | `g_cnn.*` |
 | `g_layer.*` | A layer of neurons bound to one page. | `g_mlp.*` |
 | `g_neuron.*` | One neuron: pre-activation, activation, and derivatives. | `g_layer.*` |
-| `g_page.*` | Per-layer pages and page-level data: activation types and settings. | `g_neuron.*`, `g_layer.*`, `g_conv.*`, `g_pool.*` |
+| `g_page.*` | Per-layer pages: buffers, activation types/settings, and the loss-function enum. | `g_neuron.*`, `g_layer.*`, `g_mlp.*` |
+| `g_act_func.*` | Activation functions and their derivatives. | `g_page.*`, `g_neuron.*`, `g_conv.*` |
 | `g_container.*` | Plain float data container views (vectors, matrices, tensors) and indexing helpers. | `g_conv.*`, `g_pool.*`, `g_page.*` |
 | `g_random.*` | Seeded pseudo-random generator used to initialize weights. | `g_mlp.*`, `g_layer.*`, `g_conv.*` |
 
@@ -230,8 +278,8 @@ graph TD
     g_mlp --> g_layer
     g_layer --> g_neuron
     g_neuron --> g_page
-    g_neuron --> g_act_func
     g_page --> g_act_func
+    g_page --> g_container
 ```
 
 ### `g_cnn` (CNN network)
@@ -244,10 +292,11 @@ graph TD
     g_mlp --> g_layer
     g_layer --> g_neuron
     g_neuron --> g_page
-    g_neuron --> g_act_func
     g_page --> g_act_func
-    g_conv --> g_page
-    g_pool --> g_page
+    g_page --> g_container
+    g_conv --> g_act_func
+    g_conv --> g_container
+    g_pool --> g_container
 ```
 
 > **Note:** `g_random` is standalone (no internal includes). It is used at implementation level by `g_mlp.c`, `g_layer.c`, and `g_conv.c` for weight initialization.
@@ -262,8 +311,8 @@ Key parameters that define network LAYOUT and LEARNING (green = common, orange =
 graph TB
     classDef common fill:#d9f2d9,stroke:#2d7a2d,color:#1a1a1a;
     MLP["g_mlp<br/>(MLP network)"]:::common
-    SIZE["[ LAYOUT ]<br/>network: layers = pages.len<br/>layer: inputs, neurons<br/>neuron: weights + bias"]:::common
-    LEARN["[ LEARNING ]<br/>network: loss_type, lr_decay, lr_multiplier<br/>layer: af_type, momentum, lr_base, lr_decay"]:::common
+    SIZE["[ LAYOUT ]<br/>network: resources.layers_len = pages.len<br/>layer: x.len (inputs), y.len (neurons), w (weights, bias in last column)<br/>neuron: one weight row"]:::common
+    LEARN["[ LEARNING ]<br/>network: loss_type, lr_decay, lr_multiplier<br/>layer: af_type, momentum, lr_base (lr_decay is network-level)"]:::common
     MLP --> SIZE
     MLP --> LEARN
 ```
@@ -275,11 +324,11 @@ graph TB
     classDef common fill:#d9f2d9,stroke:#2d7a2d,color:#1a1a1a;
     classDef cnnOnly fill:#ffe8cc,stroke:#cc7a00,color:#1a1a1a;
     CNN["g_cnn<br/>(CNN network)"]:::cnnOnly
-    CSIZE["[ LAYOUT ]<br/>network: stages_len<br/>conv: in/out ch, H×W, kernel, stride, pad<br/>pool: ch, H×W, kernel, stride"]:::cnnOnly
+    CSIZE["[ LAYOUT ]<br/>network: stages_len (number of stages)<br/>conv: in/out channels, H×W, kernel (filter size), stride (step), pad (border)<br/>pool: channels, H×W, kernel (filter size), stride (step)"]:::cnnOnly
     CLEARN["[ LEARNING ]<br/>conv: af_type, momentum, lr_base, lr_decay<br/>pool: none"]:::cnnOnly
     DHEAD["g_mlp<br/>(dense head)"]:::common
-    DSIZE["[ LAYOUT ]<br/>network: layers = pages.len<br/>layer: inputs, neurons<br/>neuron: weights + bias"]:::common
-    DLEARN["[ LEARNING ]<br/>network: loss_type, lr_decay, lr_multiplier<br/>layer: af_type, momentum, lr_base, lr_decay"]:::common
+    DSIZE["[ LAYOUT ]<br/>network: resources.layers_len = pages.len<br/>layer: x.len (inputs), y.len (neurons), w (weights, bias in last column)<br/>neuron: one weight row"]:::common
+    DLEARN["[ LEARNING ]<br/>network: loss_type, lr_decay, lr_multiplier<br/>layer: af_type, momentum, lr_base (lr_decay is network-level)"]:::common
     CNN --> CSIZE
     CNN --> CLEARN
     CNN --> DHEAD
@@ -292,12 +341,13 @@ graph TB
 Simple, beginner-friendly docs for each module:
 
 - [`g_mlp`](docs/g_mlp.md) — MLP network made of chained layers
-- [`g_cnn`](docs/g_cnn.md) — CNN network (conv/pool stages + dense head)
+- [`g_cnn`](docs/g_cnn.md) — CNN network (ordered conv/pool stages + dense head)
 - [`g_conv`](docs/g_conv.md) — 2D convolution layer (kernels/filters)
 - [`g_pool`](docs/g_pool.md) — 2D max-pooling layer
 - [`g_layer`](docs/g_layer.md) — group of neurons (one layer)
 - [`g_neuron`](docs/g_neuron.md) — one neuron (smallest calculation unit)
 - [`g_page`](docs/g_page.md) — per-layer pages and settings
+- [`g_act_func`](docs/g_act_func.md) — activation functions and their derivatives
 - [`g_container`](docs/g_container.md) — float data container views and indexing helpers
 - [`g_random`](docs/g_random.md) — random number helper (seeding/reproducibility)
 
@@ -307,22 +357,23 @@ Simple, beginner-friendly docs for each module:
 
 ## Basic usage flow
 
-1. **Bind** — call the module's `*_vtable()` function once to bind its function
-   pointers.
+1. **Bind** — call the module's `*_vtable()` function once to fill in its table
+   of function pointers (the vtable).
 2. **Set up** — fill in the struct configuration and point its buffers at
    your own float arrays.
 3. **Create** — call `Create()` to validate the layout and prepare internal
    state.
-4. **Initialize weights** — call `Init_Weights()` or, for repeatable results,
-   `Init_Weights_Seeded()`.
+4. **Initialize weights** — call `Init_Weights_Seeded()` for repeatable
+   results, or `Init_Weights()` for clock-based seeding.
 5. **Train** — for each sample, run the four training steps in order. Repeat
-   over your data for as many epochs as needed.
+   over your data for as many epochs (full passes over the data) as needed.
 6. **Clean up** — call `Destroy()` when finished.
 
 ## Examples
 
 - [`g_mlp_7segment_led`](../examples/g_mlp_7segment_led/README.md) — 7-segment LED digit recognition
 - [`g_mlp_iris`](../examples/g_mlp_iris/README.md) — Iris flower classification
+- [`g_mlp_wave_surface`](../examples/g_mlp_wave_surface/README.md) — 2-D wave surface regression
 - [`g_cnn_shapes`](../examples/g_cnn_shapes/README.md) — CNN shape classification
 
 ---
