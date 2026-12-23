@@ -1,7 +1,8 @@
 /**
  * @file g_cnn.c
  *
- * @brief Implementation of the hybrid CNN network declared in g_cnn.h.
+ * @brief Hybrid CNN network: convolution/pooling stages feeding a dense g_mlp
+ *        classification head.
  *
  * @date December, 2026
  * @author Gino Francesco Bogo

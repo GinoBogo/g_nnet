@@ -1,10 +1,13 @@
 /**
  * @file data_writer.c
- * @brief Implementation of the float text writer declared in data_writer.h.
+ *
+ * @brief Simple text writer for comma-separated float values and remarks.
+ *        Writes vectors and matrices as text files, with optional '#' remark lines.
  *
  * @date April, 2025
- *
  * @author Gino Francesco Bogo
+ * @copyright Copyright (c) 2025 Gino Francesco Bogo. MIT License.
+ * @version 1.0.0
  */
 
 #include "data_writer.h"

@@ -1,8 +1,9 @@
 /**
  * @file g_container.c
  *
- * @brief Implementation of the container accessors declared in
- *        g_container.h.
+ * @brief Plain float data containers shared by all modules: float vectors,
+ *        row-major matrices, feature-map tensors, and the indexing helpers
+ *        for them.
  *
  * @date April, 2025
  * @author Gino Francesco Bogo

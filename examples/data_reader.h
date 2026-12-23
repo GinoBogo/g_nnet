@@ -1,12 +1,13 @@
 /**
  * @file data_reader.h
- * @brief Simple text reader for comma-separated float values.
  *
- * Reads vectors and matrices from text files, skipping '#' comment lines.
+ * @brief Simple text reader for comma-separated float values.
+ *        Reads vectors and matrices from text files, skipping '#' comment lines.
  *
  * @date April, 2025
- *
  * @author Gino Francesco Bogo
+ * @copyright Copyright (c) 2025 Gino Francesco Bogo. MIT License.
+ * @version 1.0.0
  */
 
 #ifndef DATA_READER_H

@@ -1,10 +1,13 @@
-// -----------------------------------------------------------------------------
-// @file main.c
-//
-// @date December, 2026
-//
-// @author Gino Francesco Bogo
-// -----------------------------------------------------------------------------
+/**
+ * @file main.c
+ *
+ * @brief MLP wave-surface regression example.
+ *
+ * @date December, 2026
+ * @author Gino Francesco Bogo
+ * @copyright Copyright (c) 2026 Gino Francesco Bogo. MIT License.
+ * @version 1.0.0
+ */
 
 #include <math.h>   // fabs, sqrt
 #include <stdio.h>  // FILE, NULL, fprintf, printf, puts

@@ -1,8 +1,8 @@
 /**
  * @file g_random.c
  *
- * @brief Implementation of the global pseudo-random generator declared in
- *        g_random.h.
+ * @brief Global 32-bit pseudo-random generator (xoshiro256**) used for weight
+ *        initialization.
  *
  * @date April, 2025
  * @author Gino Francesco Bogo

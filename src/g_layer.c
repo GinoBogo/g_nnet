@@ -1,7 +1,8 @@
 /**
  * @file g_layer.c
  *
- * @brief Implementation of the layer operations declared in g_layer.h.
+ * @brief A layer of neurons bound to one page: weight initialization and
+ *        forward/backward training steps.
  *
  * @date December, 2024
  * @author Gino Francesco Bogo

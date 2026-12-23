@@ -1,7 +1,7 @@
 /**
  * @file g_act_func.c
  *
- * @brief Implementation of the activation functions declared in g_act_func.h.
+ * @brief Activation functions and their derivatives.
  *
  * @date December, 2026
  * @author Gino Francesco Bogo

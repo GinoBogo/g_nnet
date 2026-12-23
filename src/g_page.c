@@ -1,7 +1,8 @@
 /**
  * @file g_page.c
  *
- * @brief Implementation of the page reset declared in g_page.h.
+ * @brief Per-layer pages and page-level data: activation types and settings.
+ *        The float vector/matrix/tensor containers live in g_container.h.
  *
  * @date April, 2025
  * @author Gino Francesco Bogo

@@ -1,7 +1,7 @@
 /**
  * @file g_pool.c
  *
- * @brief Implementation of the max-pooling operations declared in g_pool.h.
+ * @brief 2-D max-pooling layer: forward pass and argmax scatter backward.
  *
  * @date December, 2026
  * @author Gino Francesco Bogo

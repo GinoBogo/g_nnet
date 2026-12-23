@@ -1,10 +1,13 @@
-// -----------------------------------------------------------------------------
-// @file main.c
-//
-// @date December, 2026
-//
-// @author Gino Francesco Bogo
-// -----------------------------------------------------------------------------
+/**
+ * @file main.c
+ *
+ * @brief CNN shapes classification example.
+ *
+ * @date December, 2026
+ * @author Gino Francesco Bogo
+ * @copyright Copyright (c) 2026 Gino Francesco Bogo. MIT License.
+ * @version 1.0.0
+ */
 
 #include <stdio.h>  // FILE, NULL, fprintf, printf, puts
 #include <stdlib.h> // atexit, exit, strtol

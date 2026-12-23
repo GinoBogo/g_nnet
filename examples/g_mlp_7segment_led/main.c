@@ -1,10 +1,13 @@
-// -----------------------------------------------------------------------------
-// @file main.c
-//
-// @date November, 2024
-//
-// @author Gino Francesco Bogo
-// -----------------------------------------------------------------------------
+/**
+ * @file main.c
+ *
+ * @brief MLP 7-segment LED recognition example.
+ *
+ * @date November, 2024
+ * @author Gino Francesco Bogo
+ * @copyright Copyright (c) 2024 Gino Francesco Bogo. MIT License.
+ * @version 1.0.0
+ */
 
 #include <math.h>   // INFINITY
 #include <stdio.h>  // FILE, NULL, fprintf, printf, puts

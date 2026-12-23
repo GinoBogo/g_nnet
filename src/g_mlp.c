@@ -1,8 +1,8 @@
 /**
  * @file g_mlp.c
  *
- * @brief Implementation of the Multi-Layer Perceptron (MLP) operations
- *        declared in g_mlp.h.
+ * @brief Multi-Layer Perceptron (MLP) over chained pages: creation,
+ *        initialization and the per-sample training steps.
  *
  * @date December, 2024
  * @author Gino Francesco Bogo

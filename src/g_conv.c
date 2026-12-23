@@ -1,7 +1,7 @@
 /**
  * @file g_conv.c
  *
- * @brief Implementation of the 2-D convolution operations declared in g_conv.h.
+ * @brief 2-D convolution layer: forward pass, backpropagation and SGD updates.
  *
  * @date December, 2026
  * @author Gino Francesco Bogo

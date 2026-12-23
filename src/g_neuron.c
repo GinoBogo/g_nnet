@@ -1,7 +1,8 @@
 /**
  * @file g_neuron.c
  *
- * @brief Implementation of the neuron operations declared in g_neuron.h.
+ * @brief Single-neuron computation over a shared page: pre-activation,
+ *        activation functions and their derivatives.
  *
  * @date December, 2024
  * @author Gino Francesco Bogo
