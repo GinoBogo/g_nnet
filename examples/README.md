@@ -6,9 +6,6 @@ lives in its own subdirectory with its own build target and assets. Data IO
 helpers shared between examples live at this level; Python tooling lives in
 [`../tools/`](../tools/).
 
-![MLP layout generator](./docs/images/generator_mlp_layout.png)
-![CNN layout generator](./docs/images/generator_cnn_layout.png)
-
 ## Contents
 
 Shared utilities:
