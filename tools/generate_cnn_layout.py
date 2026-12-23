@@ -27,16 +27,14 @@ import datetime
 import json
 import math
 import os
-import shutil
-import subprocess
 import sys
 
 # Allow running as `python tools/generate_cnn_layout.py` or `./generate_cnn_layout.py`.
 sys.path.insert(0, os.path.dirname(__file__))
 
-from libs.af import (  # noqa: E402
-    AF_ARGS_EDITABLE,
+from libs.af import (
     AF_ARGS_INIT,
+    _validate_af_args_values,
     af_args_editable,
     default_af_args,
     default_output_activation,
@@ -45,24 +43,24 @@ from libs.af import (  # noqa: E402
     parse_af_args_spec,
     parse_af_args_text,
     recommend_loss,
-    _validate_af_args_values,
 )
-from libs.codefmt import clang_format, clang_format_available, clang_format_text, write_outputs  # noqa: E402
-from libs.layout_io import (  # noqa: E402
+from libs.codefmt import (
+    clang_format_text,
+    write_outputs,
+)
+from libs.layout_io import (
     _json_float,
     _json_int,
     _json_numbers,
     _read_training_keys,
     check_header,
-    layout_to_text,
     load_layout_file,
     save_layout_file,
 )
-from libs.ui_common import (  # noqa: E402
+from libs.ui_common import (
     BUTTON_CURSOR,
-    FLET_AVAILABLE,
     FIELD_BOX_H,
-    FIELD_H,
+    FLET_AVAILABLE,
     MONO,
     SRC_SIZE,
     _ask_activation,
