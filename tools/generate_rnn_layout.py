@@ -2171,13 +2171,24 @@ if FLET_AVAILABLE:
             if reset:
                 self.expanded_dense_indices = set()
             self._field_controls = {k: v for k, v in self._field_controls.items() if not (isinstance(k, tuple) and k and k[0] == "dense")}
-            self.dense_rows_column.controls = [self._make_dense_node(i) for i in range(len(self.dense_rows))]
-            if not self.dense_rows:
-                self.dense_rows_column.controls = [ft.Text("MLP head disabled (RNN-only output).", size=11, color=ft.Colors.GREY_500, italic=True)]
+            # Flip the button text BEFORE building nodes so it always updates,
+            # even if a dense node fails to render.
             if hasattr(self, "add_dense_button") and self.add_dense_button is not None:
                 self.add_dense_button.text = "+ Output" if not self.dense_rows else "+ Hidden"
                 with contextlib.suppress(Exception):
                     self.add_dense_button.update()
+            nodes = []
+            for i in range(len(self.dense_rows)):
+                try:
+                    nodes.append(self._make_dense_node(i))
+                except Exception as exc:  # noqa: BLE001
+                    nodes.append(ft.Text(
+                        f"✖ Dense node {i + 1}: {exc}",
+                        size=11, color=ft.Colors.RED_400, italic=True,
+                    ))
+            self.dense_rows_column.controls = nodes
+            if not self.dense_rows:
+                self.dense_rows_column.controls = [ft.Text("MLP head disabled (RNN-only output).", size=11, color=ft.Colors.GREY_500, italic=True)]
             self._update_section_counts()
             self._safe_update()
 
