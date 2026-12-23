@@ -180,6 +180,9 @@ an activation, and produces a per-step output. It trains with
 backpropagation through time (BPTT). This suits ordered data such as
 short time series and sensor sequences. See [`g_rnn`](docs/g_rnn.md).
 
+Unlike the MLP and CNN, the RNN does not use neuron/layer objects: its
+hidden state and its weights are its own caller-owned buffers.
+
 Technical notes: dimensions `in_size`, `hidden_size`, `out_size`,
 `seq_len` (maximum number of steps). For each sample, `active_len`
 (1..`seq_len`) steps run; it is captured when `Step_Forward` runs. Step t
