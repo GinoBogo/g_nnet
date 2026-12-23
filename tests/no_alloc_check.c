@@ -22,6 +22,7 @@
 #include "g_layer.h"
 #include "g_mlp.h"
 #include "g_pool.h"
+#include "g_rnn.h"
 
 // -----------------------------------------------------------------------------
 // Allocation traps (must not be called by src/)
@@ -393,8 +394,111 @@ static int run_cnn(void) {
     return 1;
 }
 
+static int run_rnn(void) {
+    enum { RNN_I = 2, RNN_H = 2, RNN_O = 2, RNN_T = 2 };
+
+    static float rnn_x[RNN_T * RNN_I]         = {0.25f, -0.5f, 0.75f, 0.1f};
+    static float rnn_a[RNN_T * RNN_H]         = {0.0f};
+    static float rnn_h[RNN_T * RNN_H]         = {0.0f};
+    static float rnn_dh_da[RNN_T * RNN_H]     = {0.0f};
+    static float rnn_o[RNN_T * RNN_O]         = {0.0f};
+    static float rnn_y[RNN_T * RNN_O]         = {0.0f};
+    static float rnn_dy_do[RNN_T * RNN_O]     = {0.0f};
+    static float rnn_de_dy[RNN_T * RNN_O]     = {0.0f};
+    static float rnn_h_init[RNN_H]            = {0.1f, -0.2f};
+    static float rnn_h_prev[RNN_H]            = {0.0f};
+    static float rnn_da[RNN_H]                = {0.0f};
+    static float rnn_dh[RNN_H]                = {0.0f};
+    static float rnn_w_ih[RNN_H * RNN_I]      = {0.1f, -0.2f, 0.3f, 0.4f};
+    static float rnn_b_h[RNN_H]               = {0.0f};
+    static float rnn_w_hh[RNN_H * RNN_H]      = {0.2f, -0.1f, 0.05f, 0.3f};
+    static float rnn_w_hy[RNN_O * RNN_H]      = {0.3f, -0.4f, 0.2f, 0.1f};
+    static float rnn_b_y[RNN_O]               = {0.0f};
+    static float rnn_gw_ih[RNN_H * RNN_I]     = {0.0f};
+    static float rnn_gb_h[RNN_H]              = {0.0f};
+    static float rnn_gw_hh[RNN_H * RNN_H]     = {0.0f};
+    static float rnn_gw_hy[RNN_O * RNN_H]     = {0.0f};
+    static float rnn_gb_y[RNN_O]              = {0.0f};
+    static float rnn_vw_ih[RNN_H * RNN_I]     = {0.0f};
+    static float rnn_vb_h[RNN_H]              = {0.0f};
+    static float rnn_vw_hh[RNN_H * RNN_H]     = {0.0f};
+    static float rnn_vw_hy[RNN_O * RNN_H]     = {0.0f};
+    static float rnn_vb_y[RNN_O]              = {0.0f};
+    static float rnn_af_y[2]                  = {0.0f};
+    static float rnn_target[RNN_T * RNN_O]    = {1.0f, 0.0f, 0.0f, 1.0f};
+    static g_rnn_t rnn_net;
+
+    g_rnn_vtable(&rnn_net);
+
+    rnn_net.in_size          = RNN_I;
+    rnn_net.hidden_size      = RNN_H;
+    rnn_net.out_size         = RNN_O;
+    rnn_net.seq_len          = RNN_T;
+    rnn_net.active_len       = RNN_T;
+    rnn_net.loss_type        = LOSS_CROSS_ENTROPY;
+    rnn_net.act_h_type       = TANH;
+    rnn_net.act_y_type       = SOFTMAX;
+    rnn_net.act_h_args.ptr   = NULL;
+    rnn_net.act_h_args.len   = 0;
+    rnn_net.act_y_args.ptr   = rnn_af_y;
+    rnn_net.act_y_args.len   = 2;
+    rnn_net.lr               = 0.01f;
+    rnn_net.lr_base          = 0.01f;
+    rnn_net.lr_decay         = 1.0f;
+    rnn_net.lr_multiplier    = 1.0f;
+    rnn_net.momentum         = 0.9f;
+    rnn_net.mse              = 0.0f;
+    rnn_net.samples_trained  = 0;
+
+    rnn_net.W_ih             = (f_matrix_t){rnn_w_ih, RNN_H, RNN_I};
+    rnn_net.b_h              = (f_vector_t){rnn_b_h, RNN_H};
+    rnn_net.W_hh             = (f_matrix_t){rnn_w_hh, RNN_H, RNN_H};
+    rnn_net.W_hy             = (f_matrix_t){rnn_w_hy, RNN_O, RNN_H};
+    rnn_net.b_y              = (f_vector_t){rnn_b_y, RNN_O};
+
+    rnn_net.gW_ih            = (f_matrix_t){rnn_gw_ih, RNN_H, RNN_I};
+    rnn_net.gb_h             = (f_vector_t){rnn_gb_h, RNN_H};
+    rnn_net.gW_hh            = (f_matrix_t){rnn_gw_hh, RNN_H, RNN_H};
+    rnn_net.gW_hy            = (f_matrix_t){rnn_gw_hy, RNN_O, RNN_H};
+    rnn_net.gb_y             = (f_vector_t){rnn_gb_y, RNN_O};
+
+    rnn_net.vW_ih            = (f_matrix_t){rnn_vw_ih, RNN_H, RNN_I};
+    rnn_net.vb_h             = (f_vector_t){rnn_vb_h, RNN_H};
+    rnn_net.vW_hh            = (f_matrix_t){rnn_vw_hh, RNN_H, RNN_H};
+    rnn_net.vW_hy            = (f_matrix_t){rnn_vw_hy, RNN_O, RNN_H};
+    rnn_net.vb_y             = (f_vector_t){rnn_vb_y, RNN_O};
+
+    rnn_net.h_init           = (f_vector_t){rnn_h_init, RNN_H};
+    rnn_net.h_prev           = (f_vector_t){rnn_h_prev, RNN_H};
+
+    rnn_net.x                = (f_vector_t){rnn_x, RNN_T * RNN_I};
+    rnn_net.a                = (f_vector_t){rnn_a, RNN_T * RNN_H};
+    rnn_net.h                = (f_vector_t){rnn_h, RNN_T * RNN_H};
+    rnn_net.dh_da            = (f_vector_t){rnn_dh_da, RNN_T * RNN_H};
+    rnn_net.o                = (f_vector_t){rnn_o, RNN_T * RNN_O};
+    rnn_net.y                = (f_vector_t){rnn_y, RNN_T * RNN_O};
+    rnn_net.dy_do            = (f_vector_t){rnn_dy_do, RNN_T * RNN_O};
+    rnn_net.de_dy            = (f_vector_t){rnn_de_dy, RNN_T * RNN_O};
+
+    rnn_net.da               = (f_vector_t){rnn_da, RNN_H};
+    rnn_net.dh               = (f_vector_t){rnn_dh, RNN_H};
+
+    if (!rnn_net.Create(&rnn_net)) {
+        return 0;
+    }
+
+    rnn_net.Init_Weights_Seeded(&rnn_net, 0.0f, 2026u);
+    rnn_net.Step_Forward(&rnn_net);
+    rnn_net.Step_Errors(&rnn_net, rnn_target);
+    rnn_net.Step_Adjust(&rnn_net);
+    rnn_net.Step_Backward(&rnn_net);
+
+    rnn_net.Destroy(&rnn_net);
+    return 1;
+}
+
 int main(void) {
-    return (run_mlp() && run_layer() && run_cnn()) ? 0 : 1;
+    return (run_mlp() && run_layer() && run_cnn() && run_rnn()) ? 0 : 1;
 }
 
 // -----------------------------------------------------------------------------

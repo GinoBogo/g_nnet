@@ -16,9 +16,9 @@ resources must be configured before `Create()`. This makes memory use
 predictable and bounded, which is a hard requirement for embedded and satellite
 systems with tight resource budgets.
 
-**Object-oriented C API.** Each module (neuron, layer, MLP, conv, pool, CNN)
-defines a struct holding its configuration, buffers, and a table of function
-pointers — a **vtable** (virtual method table: the operations an object
+**Object-oriented C API.** Each module (neuron, layer, MLP, conv, pool, CNN,
+RNN) defines a struct holding its configuration, buffers, and a table of
+function pointers — a **vtable** (virtual method table: the operations an object
 supports). The `*_vtable()` function fills this table once per object, before
 `Create()`. This gives polymorphism — the same call can run different code
 depending on the object; for example, a `g_mlp_t` calls
@@ -72,8 +72,9 @@ If you are new to neural networks, here are the basic ideas:
 
 The library offers two top-level networks, the **MLP network** and the
 **CNN network**, built from three basic layer types: dense, convolution, and
-pooling layers. Each layer type is described first, then the two networks that
-combine them.
+pooling layers. It also provides a standalone **Elman RNN** pseudo-class for
+sequence data. Each layer type is described first, then the top-level networks
+that combine them.
 
 ### Dense layers
 
@@ -100,25 +101,33 @@ most important information. Pooling has no weights to learn.
 
 ### MLP network
 
-An MLP (multilayer perceptron) is a chain of dense layers. The output of one
-layer becomes the input of the next, and the last layer produces the final
-answer. Because dense layers work well on flat data, the MLP is the natural
-choice for regression (predicting a number) and classification (choosing a
-class) on such data. See [`g_mlp`](docs/g_mlp.md).
+An MLP (multilayer perceptron) is a chain of dense layers. The `g_mlp` network
+implements a multilayer perceptron: each layer is a group of neurons that
+transforms the previous layer's output through an activation function, and the
+last layer produces the final answer. It trains with backpropagation using
+stochastic gradient descent with optional momentum. This suits flat data such as
+tables of measurements, regression, and classification tasks. See
+[`g_mlp`](docs/g_mlp.md).
 
 ### CNN network
 
-A CNN is an ordered list of **stages** followed by an MLP network — its
-**dense head** (the final decision part, built from dense layers) — for the
-final answer. A stage is an entry in that list: a small wrapper
-(`g_cnn_stage_t`) that records whether it is a convolution or pooling stage and
-points to the matching layer object (`g_conv_t` or `g_pool_t`). The layers are
-ordinary caller-owned objects; the CNN does not allocate or own them. It runs
-the stages in list order, passing each output to the next, then hands the
-result to the dense head. The convolution stages learn features from the 2-D
-input, while the dense head makes the decision using the same dense layers as
-a standalone MLP. This is the usual layout for image recognition and similar
-tasks. See [`g_cnn`](docs/g_cnn.md).
+A CNN (convolutional neural network) is an ordered list of stages —
+convolution and pooling layers — followed by an MLP dense head for the final
+answer. The `g_cnn` network implements this layout: convolution stages learn
+features from 2-D input, pooling stages shrink feature maps, and the dense head
+makes the decision. It trains with backpropagation using stochastic gradient
+descent with optional momentum. This suits 2-D data such as images and spatial
+patterns. See [`g_cnn`](docs/g_cnn.md).
+
+### Recurrent network
+
+An RNN (recurrent neural network) keeps a hidden state that carries information
+from one time step to the next. The `g_rnn` pseudo-class implements a vanilla
+Elman RNN: at each step it combines the current input with the previous hidden
+state, updates the hidden state through an activation, and produces a per-step
+output. It trains with backpropagation through time (BPTT). This suits ordered
+data such as short time series and sensor sequences. See
+[`g_rnn`](docs/g_rnn.md).
 
 ## Activation functions
 
@@ -255,14 +264,15 @@ serialize access or use one process per thread.
 |------|---------|---------|
 | `g_mlp.*` | An MLP network made of chained layers. | `g_cnn.*` |
 | `g_cnn.*` | CNN network: ordered conv/pool stage list plus a dense head. | — |
+| `g_rnn.*` | Vanilla Elman RNN with BPTT over caller-owned buffers. | — |
 | `g_conv.*` | 2-D convolution layer with training support. | `g_cnn.*` |
 | `g_pool.*` | 2-D max-pooling layer. | `g_cnn.*` |
 | `g_layer.*` | A layer of neurons bound to one page. | `g_mlp.*` |
 | `g_neuron.*` | One neuron: pre-activation, activation, and derivatives. | `g_layer.*` |
-| `g_page.*` | Per-layer pages: buffers, activation types/settings, and the loss-function enum. | `g_neuron.*`, `g_layer.*`, `g_mlp.*` |
-| `g_act_func.*` | Activation functions and their derivatives. | `g_page.*`, `g_neuron.*`, `g_conv.*` |
-| `g_container.*` | Plain float data container views (vectors, matrices, tensors) and indexing helpers. | `g_conv.*`, `g_pool.*`, `g_page.*` |
-| `g_random.*` | Seeded pseudo-random generator used to initialize weights. | `g_mlp.*`, `g_layer.*`, `g_conv.*` |
+| `g_page.*` | Per-layer pages: buffers, activation types/settings, and the loss-function enum. | `g_neuron.*`, `g_layer.*`, `g_mlp.*`, `g_rnn.*` |
+| `g_act_func.*` | Activation functions and their derivatives. | `g_page.*`, `g_neuron.*`, `g_conv.*`, `g_rnn.*` |
+| `g_container.*` | Plain float data container views (vectors, matrices, tensors) and indexing helpers. | `g_conv.*`, `g_pool.*`, `g_page.*`, `g_rnn.*` |
+| `g_random.*` | Seeded pseudo-random generator used to initialize weights. | `g_mlp.*`, `g_layer.*`, `g_conv.*`, `g_rnn.*` |
 
 Each module has a `.h` header describing its public API and a `.c` file with
 the implementation.
@@ -271,7 +281,7 @@ the implementation.
 
 Internal header-level include dependencies (`A --> B` means `A` includes `B`).
 
-### `g_mlp` (MLP network)
+### `g_mlp` (multilayer perceptron network)
 
 ```mermaid
 graph TD
@@ -282,7 +292,7 @@ graph TD
     g_page --> g_container
 ```
 
-### `g_cnn` (CNN network)
+### `g_cnn` (convolutional neural network)
 
 ```mermaid
 graph TD
@@ -299,7 +309,18 @@ graph TD
     g_pool --> g_container
 ```
 
-> **Note:** `g_random` is standalone (no internal includes). It is used at implementation level by `g_mlp.c`, `g_layer.c`, and `g_conv.c` for weight initialization.
+### `g_rnn` (recurrent neural network)
+
+```mermaid
+graph TD
+    g_rnn --> g_act_func
+    g_rnn --> g_container
+    g_rnn --> g_page
+    g_page --> g_act_func
+    g_page --> g_container
+```
+
+> **Note:** `g_random` is standalone (no internal includes). It is used at implementation level by `g_mlp.c`, `g_layer.c`, `g_conv.c`, and `g_rnn.c` for weight initialization.
 
 ### Top-level network parameters (LAYOUT & LEARNING)
 
@@ -342,6 +363,7 @@ Simple, beginner-friendly docs for each module:
 
 - [`g_mlp`](docs/g_mlp.md) — MLP network made of chained layers
 - [`g_cnn`](docs/g_cnn.md) — CNN network (ordered conv/pool stages + dense head)
+- [`g_rnn`](docs/g_rnn.md) — vanilla Elman RNN for sequences (BPTT training)
 - [`g_conv`](docs/g_conv.md) — 2D convolution layer (kernels/filters)
 - [`g_pool`](docs/g_pool.md) — 2D max-pooling layer
 - [`g_layer`](docs/g_layer.md) — group of neurons (one layer)

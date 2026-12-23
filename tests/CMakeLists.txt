@@ -57,6 +57,25 @@ endif()
 
 add_test(NAME test_g_cnn COMMAND test_g_cnn)
 
+add_executable(
+    "test_g_rnn"
+    "../src/g_act_func.c"
+    "../src/g_container.c"
+    "../src/g_page.c"
+    "../src/g_random.c"
+    "../src/g_rnn.c"
+    "test_g_rnn.c"
+)
+
+target_link_libraries("test_g_rnn" PRIVATE m)
+
+if(G_MLP_TEST_SANITIZERS)
+    target_compile_options("test_g_rnn" PRIVATE -fsanitize=address,undefined)
+    target_link_libraries("test_g_rnn" PRIVATE -fsanitize=address,undefined)
+endif()
+
+add_test(NAME test_g_rnn COMMAND test_g_rnn)
+
 # -----------------------------------------------------------------------------
 # No-allocation contract check: link src/ with --wrap on the allocation
 # symbols and run a smoke test that uses only caller-owned static buffers.
@@ -75,6 +94,7 @@ add_executable(
     "../src/g_page.c"
     "../src/g_pool.c"
     "../src/g_random.c"
+    "../src/g_rnn.c"
     "no_alloc_check.c"
 )
 
