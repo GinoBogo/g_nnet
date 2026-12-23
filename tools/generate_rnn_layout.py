@@ -2394,6 +2394,7 @@ if FLET_AVAILABLE:
                     self.add_dense_button.text = "+ Output" if not self.dense_rows else "+ Hidden"
                     with contextlib.suppress(Exception):
                         self.add_dense_button.update()
+                self._safe_update()
                 self._rebuild_dense_nodes()
                 self._safe_update()
                 self._schedule_preview()
