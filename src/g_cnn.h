@@ -1,8 +1,8 @@
 /**
  * @file g_cnn.h
  *
- * @brief Hybrid CNN network: convolution/pooling stages feeding a dense g_mlp
- *        classification head.
+ * @brief Composite CNN network: convolution/pooling stages with a dense
+ *        g_mlp head.
  *
  * @date December, 2026
  * @author Gino Francesco Bogo

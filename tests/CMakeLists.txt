@@ -58,9 +58,32 @@ endif()
 add_test(NAME test_g_cnn COMMAND test_g_cnn)
 
 add_executable(
+    "test_g_elman"
+    "../src/g_act_func.c"
+    "../src/g_container.c"
+    "../src/g_elman.c"
+    "../src/g_page.c"
+    "../src/g_random.c"
+    "test_g_elman.c"
+)
+
+target_link_libraries("test_g_elman" PRIVATE m)
+
+if(G_MLP_TEST_SANITIZERS)
+    target_compile_options("test_g_elman" PRIVATE -fsanitize=address,undefined)
+    target_link_libraries("test_g_elman" PRIVATE -fsanitize=address,undefined)
+endif()
+
+add_test(NAME test_g_elman COMMAND test_g_elman)
+
+add_executable(
     "test_g_rnn"
     "../src/g_act_func.c"
     "../src/g_container.c"
+    "../src/g_elman.c"
+    "../src/g_layer.c"
+    "../src/g_mlp.c"
+    "../src/g_neuron.c"
     "../src/g_page.c"
     "../src/g_random.c"
     "../src/g_rnn.c"
@@ -88,6 +111,7 @@ add_executable(
     "../src/g_cnn.c"
     "../src/g_container.c"
     "../src/g_conv.c"
+    "../src/g_elman.c"
     "../src/g_layer.c"
     "../src/g_mlp.c"
     "../src/g_neuron.c"

@@ -9,8 +9,8 @@ core around 300 MHz is typical equipment. A long-term goal is to support
 large language models (LLMs) on such hardware.
 
 **Explicit memory ownership.** Every buffer and array — page vectors,
-weight matrices, layer/neuron arrays, momentum velocity, RNN step buffers,
-gradient accumulators and scratch buffers — is caller-owned: you pass it in,
+weight matrices, layer/neuron arrays, momentum velocity, Elman layer step
+buffers, gradient accumulators and scratch buffers — is caller-owned: you pass it in,
 and the library works on it in place. It never allocates, resizes, copies
 your data behind your back, or frees it; all resources must be configured
 before `Create()`. This makes memory use predictable and bounded, which is
@@ -18,7 +18,7 @@ a hard requirement for embedded and satellite systems with tight resource
 budgets.
 
 **Object-oriented C API.** Each module (neuron, layer, MLP, conv, pool,
-CNN, RNN) defines a struct holding its configuration, buffers, and a table
+CNN, Elman layer, RNN) defines a struct holding its configuration, buffers, and a table
 of function pointers — a **vtable** (virtual method table: the operations
 an object supports). The `*_vtable()` function fills this table once per
 object, before `Create()`. This gives polymorphism — the same call can run
@@ -38,8 +38,9 @@ configuration (buffers, geometry, activation settings) without creating
 the object.
 
 **On-the-fly weight replacement.** All weights of a network can be replaced
-in place with `mlp.Set_Weights(...)`, `conv.Set_Weights(...)`, or
-`cnn.Set_Weights(...)`, or one layer at a time with `layer.Set_Weights(...)`
+in place with `mlp.Set_Weights(...)`, `conv.Set_Weights(...)`,
+`elman.Set_Weights(...)`, `rnn.Set_Weights(...)`, or `cnn.Set_Weights(...)`,
+or one layer at a time with `layer.Set_Weights(...)`
 / `mlp.Set_Layer_Weights(...)`. Updates require a **sample boundary** (a
 point where no training step is half-finished) and an exact, finite weight
 layout; failed updates change nothing. A successful update also clears
@@ -80,11 +81,10 @@ If you are new to neural networks, here are the basic ideas:
 
 ## Core building blocks
 
-The library offers two top-level networks, the **MLP network** and the
-**CNN network**, built from three basic layer types: dense, convolution,
-and pooling layers. It also provides a standalone **Elman RNN** pseudo-class
-for sequence data. Each layer type is described first, then the top-level
-networks that combine them.
+The library offers three top-level networks, the **MLP network**, the
+**CNN network**, and the **composite RNN network**, built from basic layer
+primitives: dense, convolution, pooling, and Elman recurrent layers. Each
+layer type is described first, then the top-level networks that combine them.
 
 ### Dense layers
 
@@ -170,24 +170,38 @@ first dense-head page (same buffer, same length). The CNN needs at least
 one stage. The dense head is an ordinary `g_mlp_t` over chained pages
 (at least two).
 
-### Recurrent network
+### Recurrent layers and network
 
-An RNN (recurrent neural network) keeps a hidden state that carries
-information from one time step to the next. The `g_rnn` pseudo-class
-implements a vanilla Elman RNN: at each step it combines the current
-input with the previous hidden state, updates the hidden state through
-an activation, and produces a per-step output. It trains with
-backpropagation through time (BPTT). This suits ordered data such as
-short time series and sensor sequences. See [`g_rnn`](docs/g_rnn.md).
+A **recurrent layer** keeps a hidden state that carries information from one
+time step to the next. The `g_elman` pseudo-class is a single vanilla Elman
+recurrent layer: at each step it combines the current input with the previous
+hidden state, updates the hidden state through an activation, and produces a
+per-step output. It trains with backpropagation through time (BPTT) and works
+on caller-owned buffers, with the upstream output gradient (`de_dy`) and an
+optional input gradient (`de_dx`) supplied by the caller. See
+[`g_elman`](docs/g_elman.md).
 
-Unlike the MLP and CNN, the RNN does not use neuron/layer objects: its
-hidden state and its weights are its own caller-owned buffers.
+The `g_rnn` pseudo-class is the composite recurrent runner. It stacks one or
+more caller-created `g_elman_t` layers and optionally follows them with an
+embedded `g_mlp_t` dense head over caller-owned pages. It owns target/loss
+handling, `active_len` synchronization, learning-rate scheduling, and dense
+head lifecycle. This suits ordered data such as short time series and sensor
+sequences. See [`g_rnn`](docs/g_rnn.md).
 
-Technical notes: dimensions `in_size`, `hidden_size`, `out_size`,
-`seq_len` (maximum number of steps). For each sample, `active_len`
-(1..`seq_len`) steps run; it is captured when `Step_Forward` runs. Step t
-of a buffer of width N lives at index t*N + i (time-major). All RNN
-buffers must be pairwise non-overlapping (no aliasing).
+Layout: layers are chained zero-copy — `layers[k].x` aliases
+`layers[k-1].y` and `layers[k].de_dx` aliases `layers[k-1].de_dy`. In dense
+mode the last layer's full flattened `y` (all time steps, time-major) is the
+first dense page input, so `active_len` must equal `seq_len`; the dense head
+must have at least two chained pages. RNN-only mode (`pages == NULL`) supports
+`active_len` in `[1, seq_len]`.
+
+Technical notes: each Elman layer has dimensions `in_size`, `hidden_size`,
+`out_size`, `seq_len`; all layers share the same `seq_len` and matching
+consecutive widths. For each sample, the composite copies its `active_len`
+into every layer during `Step_Forward`. Step t of a layer buffer of width N
+lives at index t*N + i (time-major). Within a layer, buffers must be pairwise
+non-overlapping; cross-layer aliasing is allowed only for the intended chain
+pairs.
 
 ## Activation functions
 
@@ -286,13 +300,13 @@ it needs the whole layer. Leaky ReLU and ELU also need their fixed parameter
   RELU, LEAKY_RELU, SWISH, ELU, SOFTPLUS, GELU, HARD_SWISH, SIGMOID).
   PReLU and SOFTMAX are rejected by `Create()`. LEAKY_RELU and ELU need
   `af_args.ptr != NULL` and `af_args.len >= 1`.
-- **RNN hidden activation**: LINEAR, TANH, RELU, LEAKY_RELU, SWISH, ELU,
-  SOFTPLUS, GELU, HARD_SWISH, SIGMOID (PReLU and SOFTMAX are rejected).
+- **Elman layer hidden activation**: LINEAR, TANH, RELU, LEAKY_RELU, SWISH,
+  ELU, SOFTPLUS, GELU, HARD_SWISH, SIGMOID (PReLU and SOFTMAX are rejected).
   LEAKY_RELU and ELU need `af_args.ptr != NULL` and `af_args.len >= 1`.
-- **RNN output activation**: the same set plus SOFTMAX (PReLU is rejected).
-  LEAKY_RELU and ELU need `af_args.ptr != NULL` and `af_args.len >= 1`;
-  SOFTMAX needs `af_args.ptr != NULL` and `af_args.len >= 2` (scratch as
-  above).
+- **Elman layer output activation** (used by the RNN composite and standalone
+  layers): the same set plus SOFTMAX (PReLU is rejected). LEAKY_RELU and ELU
+  need `af_args.ptr != NULL` and `af_args.len >= 1`; SOFTMAX needs
+  `af_args.ptr != NULL` and `af_args.len >= 2` (scratch as above).
 - **Pooling layers**: no activation.
 
 ## Training
@@ -305,8 +319,10 @@ network, and the RNN network this way: one sample at a time using SGD
 with optional momentum (carry a fraction of the previous update into the
 next one) and a decaying learning rate (the size of each weight change,
 slowly reduced over time). In a CNN, the convolution stages and dense
-head update this way; pooling layers have no weights. The RNN trains with
-backpropagation through time (BPTT) over its sequence.
+head update this way; pooling layers have no weights. The RNN composite
+trains its stacked Elman layers with backpropagation through time (BPTT)
+over the sequence and, when present, its dense head through normal
+backpropagation.
 
 For each sample, call these steps in this exact order:
 
@@ -324,15 +340,19 @@ steps of the same object have run in order. The library tracks the step
 state with internal flags; after `Step_Backward` the state is reset, so
 the cycle can be repeated for the next sample.
 
-The same order is enforced for layers and convolution layers (layer
-`Step_Forward` -> `Step_Errors` -> `Step_Adjust` -> `Step_Backward`).
+The same order is enforced for dense layers, Elman layers, and convolution
+layers (`Step_Forward` -> `Step_Errors` -> `Step_Adjust` -> `Step_Backward`).
+For a standalone Elman layer, `Step_Errors` computes BPTT gradients from the
+caller-seeded upstream gradient `de_dy` (and writes optional `de_dx`), while
+`Step_Adjust` applies only the heuristic learning-rate change above.
 Pooling layers have no learnable parameters: their `Step_Adjust` and
 `Step_Backward` are no-ops.
 
 ### The learning-rate rules
 
-Each weighted object (a layer, a convolution layer, the MLP network, the
-CNN dense head, the CNN convolution stages, and the RNN) has:
+Each weighted object (a dense layer, an Elman layer, a convolution layer, the
+MLP network, the CNN dense head, the CNN convolution stages, and the RNN
+composite) carries:
 
 - `lr` — the current learning rate.
 - `lr_base` — if > 0, this enables the schedule described below; 0
@@ -340,17 +360,23 @@ CNN dense head, the CNN convolution stages, and the RNN) has:
 - `lr_decay` — multiplicative decay applied to the multiplier.
 - `lr_multiplier` — running decay multiplier.
 
-In `Step_Adjust`, for each object in order:
+In `Step_Adjust`, the per-layer heuristic is:
 
-1. If `lr_base > 0`, set `lr = lr_base * lr_multiplier`.
-2. Run the per-object lr heuristic: compare the mean squared gradient of
-   the previous sample (stored in `mse`) with the mean squared gradient
-   of the current sample. If the previous mean was larger, decrease
-   `lr` by 0.0001; otherwise increase it by 0.0005. Keep `lr` between
-   0.0001 and 0.1. Store the new mean in `mse`.
-3. Decay the multiplier: multiply `lr_multiplier` by `lr_decay`
-   (for the objects that carry the schedule), so later samples use a
-   smaller multiplier.
+1. Compare the mean squared gradient of the previous sample (stored in
+   `mse`) with the mean squared gradient of the current sample. If the
+   previous mean was larger, decrease `lr` by 0.0001; otherwise increase
+   it by 0.0005. Keep `lr` between 0.0001 and 0.1. Store the new mean
+   in `mse`.
+
+The owning network applies the `lr_base` schedule around that heuristic:
+for each covered object with `lr_base > 0`, it sets
+`lr = lr_base * lr_multiplier` before calling the object's `Step_Adjust`,
+then decays `lr_multiplier *= lr_decay` for the next sample. `g_mlp` uses
+one network-level multiplier/decay; `g_cnn` applies the schedule per
+convolution stage and delegates its dense head to `g_mlp`; `g_rnn` applies
+it per Elman layer and delegates its optional dense head to `g_mlp`.
+Standalone dense/Elman/convolution layer `Step_Adjust` calls do only the
+heuristic and do not evolve a multiplier.
 
 ### Weight updates
 
@@ -366,8 +392,8 @@ weights only). For PReLU layers, the slope beta is also updated: when
 
 ## Measuring error
 
-The MLP network — and the CNN network through its MLP dense head — support
-two loss functions:
+The MLP network, the CNN dense head, and the RNN composite support two
+loss functions:
 
 - **Mean squared error (MSE)** — The average squared difference between
   the guess and the correct answer. The default; suits regression
@@ -376,6 +402,12 @@ two loss functions:
   the correct class. Pairs with a Softmax output for classification. It
   requires a Softmax output layer; with any other output, `Step_Errors`
   does nothing.
+
+In RNN-only mode (`pages == NULL`), the composite `loss_type` applies and
+targets cover `active_len * last_layer.out_size` values. With a dense head
+(`pages != NULL`), the embedded `g_mlp` uses `rnn.dense.loss_type` and targets
+cover the last dense page's output width; the head receives the last Elman
+layer's full time-major output flattened into one input vector.
 
 ## Reproducibility
 
@@ -396,17 +428,18 @@ the implementation.
 
 | File | Purpose | Used by |
 |------|---------|---------|
-| `g_mlp.*` | An MLP network made of chained layers | `g_cnn.*` (dense head); standalone |
+| `g_mlp.*` | An MLP network made of chained layers | `g_cnn.*` (dense head), `g_rnn.*` (optional dense head); standalone |
 | `g_cnn.*` | CNN network: ordered conv/pool stages + dense head | — |
-| `g_rnn.*` | Vanilla Elman RNN with BPTT over caller-owned buffers | — |
+| `g_rnn.*` | Composite RNN: stacked Elman layers + optional dense head | — |
+| `g_elman.*` | Vanilla Elman recurrent layer with BPTT over caller-owned buffers | `g_rnn.*`; standalone |
 | `g_conv.*` | 2-D convolution layer with training support | `g_cnn.*` |
 | `g_pool.*` | 2-D max-pooling layer | `g_cnn.*` |
 | `g_layer.*` | A layer of neurons bound to one page | `g_mlp.*` |
 | `g_neuron.*` | One neuron: pre-activation, activation, and derivatives | `g_layer.*` |
 | `g_page.*` | Per-layer pages: buffers, activation types/settings, and the loss-function enum | `g_neuron.*`, `g_layer.*`, `g_mlp.*`, `g_rnn.*` |
-| `g_act_func.*` | Activation functions and their derivatives | `g_page.*`, `g_neuron.*`, `g_conv.*`, `g_rnn.*` |
-| `g_container.*` | float data container views (vectors, matrices, tensors) and indexing helpers | `g_conv.*`, `g_pool.*`, `g_page.*`, `g_rnn.*` |
-| `g_random.*` | Seeded pseudo-random generator used to initialize weights | `g_mlp.*`, `g_layer.*`, `g_conv.*`, `g_rnn.*` (implementation) |
+| `g_act_func.*` | Activation functions and their derivatives | `g_page.*`, `g_neuron.*`, `g_conv.*`, `g_elman.*` |
+| `g_container.*` | float data container views (vectors, matrices, tensors) and indexing helpers | `g_conv.*`, `g_pool.*`, `g_page.*`, `g_elman.*` |
+| `g_random.*` | Seeded pseudo-random generator used to initialize weights | `g_mlp.*`, `g_layer.*`, `g_conv.*`, `g_elman.*` (implementation) |
 
 ## Module dependencies
 
@@ -426,8 +459,10 @@ graph TD
     g_conv --> g_act_func
     g_conv --> g_container
     g_pool --> g_container
-    g_rnn --> g_act_func
-    g_rnn --> g_container
+    g_elman --> g_act_func
+    g_elman --> g_container
+    g_rnn --> g_elman
+    g_rnn --> g_mlp
     g_rnn --> g_page
 ```
 
@@ -435,7 +470,7 @@ Implementation-level includes (in the `.c` files):
 
 - `g_neuron.c` includes `g_act_func.h`.
 - `g_act_func.c` includes `g_page.h`.
-- `g_conv.c`, `g_layer.c`, `g_mlp.c`, and `g_rnn.c` include `g_random.h`.
+- `g_conv.c`, `g_layer.c`, `g_mlp.c`, and `g_elman.c` include `g_random.h`.
 - `g_random` is standalone (no internal includes).
 
 ### Top-level network parameters (LAYOUT & LEARNING)
@@ -473,16 +508,35 @@ graph TB
     DHEAD --> DLEARN
 ```
 
-#### `g_rnn` (RNN network)
+#### `g_elman` (Elman recurrent layer)
 
 ```mermaid
 graph TB
     classDef rnn fill:#d9e2f3,stroke:#2d5a88,color:#1a1a1a;
-    RNN["g_rnn<br/>(RNN network)"]:::rnn
-    RSIZE["[ LAYOUT ]<br/>network: hidden size, input size, output size, sequence length<br/>rnn: h (hidden state), weights (input-to-hidden, hidden-to-hidden, hidden-to-output)"]:::rnn
-    RLEARN["[ LEARNING ]<br/>rnn: af_type, momentum, lr_base, lr_decay"]:::rnn
+    ELMAN["g_elman<br/>(Elman recurrent layer)"]:::rnn
+    ESIZE["[ LAYOUT ]<br/>layer: in_size, hidden_size, out_size, seq_len, active_len<br/>buffers: x, a, h, o, y, de_dy, optional de_dx<br/>weights: W_ih, b_h, W_hh, W_hy, b_y"]:::rnn
+    ELEARN["[ LEARNING ]<br/>layer: af_type, momentum, lr (heuristic only; owning network handles lr_base/lr_decay)"]:::rnn
+    ELMAN --> ESIZE
+    ELMAN --> ELEARN
+```
+
+#### `g_rnn` (RNN network)
+
+```mermaid
+graph TB
+    classDef common fill:#d9f2d9,stroke:#2d7a2d,color:#1a1a1a;
+    classDef rnn fill:#d9e2f3,stroke:#2d5a88,color:#1a1a1a;
+    RNN["g_rnn<br/>(composite RNN network)"]:::rnn
+    RSIZE["[ LAYOUT ]<br/>network: layers_len, active_len, chain x/y and de_dx/de_dy aliases<br/>layer: in/hidden/out sizes, seq_len<br/>dense (optional): pages (chained), dense_resources"]:::rnn
+    RLEARN["[ LEARNING ]<br/>network: loss_type (RNN-only), per-layer lr schedule<br/>layer: af_type, momentum, lr_base, lr_decay"]:::rnn
+    DHEAD["g_mlp<br/>(optional dense head)"]:::common
+    DSIZE["[ LAYOUT ]<br/>input: last layer y flattened (seq_len × out_size)<br/>network: resources.layers_len = pages.len"]:::common
+    DLEARN["[ LEARNING ]<br/>network: loss_type, lr_decay, lr_multiplier<br/>layer: af_type, momentum, lr_base"]:::common
     RNN --> RSIZE
     RNN --> RLEARN
+    RNN --> DHEAD
+    DHEAD --> DSIZE
+    DHEAD --> DLEARN
 ```
 
 ## Pseudo-class docs
@@ -491,7 +545,8 @@ Simple, beginner-friendly docs for each module:
 
 - [`g_mlp`](docs/g_mlp.md) — MLP network made of chained layers
 - [`g_cnn`](docs/g_cnn.md) — CNN network (ordered conv/pool stages + dense head)
-- [`g_rnn`](docs/g_rnn.md) — vanilla Elman RNN for sequences (BPTT training)
+- [`g_rnn`](docs/g_rnn.md) — composite RNN: stacked Elman layers + optional dense head
+- [`g_elman`](docs/g_elman.md) — vanilla Elman recurrent layer (BPTT primitive)
 - [`g_conv`](docs/g_conv.md) — 2D convolution layer (kernels/filters)
 - [`g_pool`](docs/g_pool.md) — 2D max-pooling layer
 - [`g_layer`](docs/g_layer.md) — group of neurons (one layer)
