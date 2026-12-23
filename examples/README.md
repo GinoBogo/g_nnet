@@ -2,8 +2,9 @@
 
 Example applications for the `g_nnet` library in `../src/`, including
 feed-forward (`g_mlp`) and convolutional (`g_cnn`) networks. Each example
-lives in its own subdirectory with its own build target and assets; helpers
-shared between examples live at this level.
+lives in its own subdirectory with its own build target and assets. Data IO
+helpers shared between examples live at this level; Python tooling lives in
+[`../tools/`](../tools/).
 
 ![MLP layout generator](./docs/images/generator_mlp_layout.png)
 ![CNN layout generator](./docs/images/generator_cnn_layout.png)
@@ -15,10 +16,10 @@ Shared utilities:
 | Path | Description |
 |---|---|
 | `data_reader.{c,h}`, `data_writer.{c,h}` | Float vector/matrix text IO. Reader skips `#` comment lines; writer emits `#` remark lines and `%14.6e` comma-separated values. |
-| `generate_mlp_layout.py` | Generates `mlp_layout.h/.c` for a feed-forward network (buffers + page wiring). Beginner-friendly interactive wizard (task/size/complexity) or manual/CLI (`--layers/--activations/--learning-rates/--lr-bases/--momentums/--loss/...`); also emits `mlp_layout_apply_training_defaults()`. |
-| `generate_cnn_layout.py` | Generates `cnn_layout.h/.c` for a CNN (conv/pool stages + dense head). Flet UI (image size/type, tree stage/dense editors where clicking a layer expands or collapses its editable per-layer LR, LR base, momentum, and conv per-stage schedule, plus global momentum/LR decay/LR multiplier and a horizontally scrolling live preview) with non-interactive `--preset shapes`, easy text wizard (`--cli`/`--wizard`), detailed prompts (`--manual`), scoped CLI lists (`--conv-*`, `--dense-*`), JSON `--load`/`--save` overrides, and overwrite protection (`--overwrite`); falls back to the `shapes` preset when not interactive. Also emits training defaults (`cnn_layout_apply_training_defaults()`). |
-| `copy_file_lines.py` | Copy the first *N* lines of a file (`-i/-o/-n`). |
-| `split_file_lines.py` | Split a file into its first *N* lines and the remainder (`-i/-o1/-o2/-n`). |
+| [`../tools/generate_mlp_layout.py`](../tools/generate_mlp_layout.py) | Generates `mlp_layout.h/.c` for a feed-forward network (buffers + page wiring). Beginner-friendly interactive wizard (task/size/complexity) or manual/CLI (`--layers/--activations/--learning-rates/--lr-bases/--momentums/--loss/...`); also emits `mlp_layout_apply_training_defaults()`. |
+| [`../tools/generate_cnn_layout.py`](../tools/generate_cnn_layout.py) | Generates `cnn_layout.h/.c` for a CNN (conv/pool stages + dense head). Flet UI (image size/type, tree stage/dense editors where clicking a layer expands or collapses its editable per-layer LR, LR base, momentum, and conv per-stage schedule, plus global momentum/LR decay/LR multiplier and a horizontally scrolling live preview) with non-interactive `--preset shapes`, easy text wizard (`--cli`/`--wizard`), detailed prompts (`--manual`), scoped CLI lists (`--conv-*`, `--dense-*`), JSON `--load`/`--save` overrides, and overwrite protection (`--overwrite`); falls back to the `shapes` preset when not interactive. Also emits training defaults (`cnn_layout_apply_training_defaults()`). |
+| [`../tools/copy_file_lines.py`](../tools/copy_file_lines.py) | Copy the first *N* lines of a file (`-i/-o/-n`). |
+| [`../tools/split_file_lines.py`](../tools/split_file_lines.py) | Split a file into its first *N* lines and the remainder (`-i/-o1/-o2/-n`). |
 
 Examples:
 

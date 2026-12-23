@@ -16,7 +16,7 @@ The network has **3 layers** (2 weight layers):
 In short: **4 → 16 → 3**.
 
 Layout lives in `mlp_layout.{h,c}` (generated with
-[`../generate_mlp_layout.py`](../generate_mlp_layout.py)).
+[`../../tools/generate_mlp_layout.py`](../../tools/generate_mlp_layout.py)).
 
 ## Data
 
@@ -95,7 +95,7 @@ neuron: `fan_in + 1` floats each (bias in the last column). The reader skips
 Regenerate the layout from this directory with:
 
 ```sh
-python3 ../generate_mlp_layout.py \
+python3 ../../tools/generate_mlp_layout.py \
     --layers 4,16,3 --activations LEAKY_RELU,SOFTMAX --output-dir .
 ```
 

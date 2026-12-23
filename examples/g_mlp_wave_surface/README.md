@@ -24,7 +24,7 @@ f(x, y) = sin(3x) * cos(3y) * exp(-0.5 * (x^2 + y^2))
 
 Training uses mean squared error (`LOSS_MSE`). Layout lives in
 `mlp_layout.{h,c}` (generated with
-[`../generate_mlp_layout.py`](../generate_mlp_layout.py)).
+[`../../tools/generate_mlp_layout.py`](../../tools/generate_mlp_layout.py)).
 
 ## Data
 
@@ -123,7 +123,7 @@ neuron: `fan_in + 1` floats each (bias in the last column). The reader skips
 Regenerate the layout from this directory with:
 
 ```sh
-python3 ../generate_mlp_layout.py --task regression \
+python3 ../../tools/generate_mlp_layout.py --task regression \
     --layers 2,32,32,1 --activations TANH,TANH,LINEAR \
     --loss LOSS_MSE --output-dir .
 ```

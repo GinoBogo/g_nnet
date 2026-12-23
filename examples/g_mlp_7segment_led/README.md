@@ -17,7 +17,7 @@ The network has **4 layers** (3 weight layers):
 In short: **7 → 20 → 20 → 10**.
 
 Layout lives in `mlp_layout.{h,c}` (generated with
-[`../generate_mlp_layout.py`](../generate_mlp_layout.py)).
+[`../../tools/generate_mlp_layout.py`](../../tools/generate_mlp_layout.py)).
 
 ## Data
 
@@ -92,7 +92,7 @@ are git-ignored, and trained weights should not be committed.
 Regenerate the layout from this directory with:
 
 ```sh
-python3 ../generate_mlp_layout.py \
+python3 ../../tools/generate_mlp_layout.py \
     --layers 7,20,20,10 \
     --activations LEAKY_RELU,LEAKY_RELU,SIGMOID --output-dir .
 ```
@@ -110,7 +110,7 @@ python3 dataset_7segment_led.py \
 ```
 
 Split an existing combined input/output pair into train and validation sets
-with [`../split_file_lines.py`](../split_file_lines.py) (see
+with [`../../tools/split_file_lines.py`](../../tools/split_file_lines.py) (see
 [shared utilities](../README.md#contents)); run it once for the inputs and once
 for the outputs. Convert exact or noisy pattern CSVs to one-hot targets with:
 

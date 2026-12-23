@@ -29,7 +29,7 @@ In short: **8×8 image → 4 conv filters → pool → 8 conv filters → pool �
 
 Layout lives in `cnn_layout.{h,c}` (`cnn_layout_t` bundles the `g_cnn_t`,
 stage objects, dense pages, and input/target vector views; generated with
-[`../generate_cnn_layout.py`](../generate_cnn_layout.py)).
+[`../../tools/generate_cnn_layout.py`](../../tools/generate_cnn_layout.py)).
 
 ## Data
 
@@ -116,7 +116,7 @@ not be committed.
 Regenerate the layout from this directory with:
 
 ```sh
-python3 ../generate_cnn_layout.py --preset shapes --output-dir .
+python3 ../../tools/generate_cnn_layout.py --preset shapes --output-dir .
 ```
 
 Add `--overwrite` to replace existing files; otherwise the generator refuses
