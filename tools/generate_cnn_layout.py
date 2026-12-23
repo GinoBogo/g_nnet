@@ -2077,7 +2077,7 @@ if FLET_AVAILABLE:
                 ],
                 on_select=self._on_task_change,
                 label_style=ft.TextStyle(color=common_color),
-                border_color=common_color,
+                border=ft.OutlineInputBorder(side=ft.BorderSide(color=common_color)),
             )
             self.loss_dd = make_dropdown(
                 label="Loss",
@@ -2090,7 +2090,7 @@ if FLET_AVAILABLE:
                 ],
                 on_select=self._on_loss_change,
                 label_style=ft.TextStyle(color=common_color),
-                border_color=common_color,
+                border=ft.OutlineInputBorder(side=ft.BorderSide(color=common_color)),
             )
             self.image_type_dd = make_dropdown(
                 label="Image type",
@@ -2104,7 +2104,7 @@ if FLET_AVAILABLE:
                     "image_type", e.control.value
                 ),
                 label_style=ft.TextStyle(color=cnn_color),
-                border_color=cnn_color,
+                border=ft.OutlineInputBorder(side=ft.BorderSide(color=cnn_color)),
             )
             self.image_h_field = make_text_field(
                 label="Height",
@@ -2112,7 +2112,7 @@ if FLET_AVAILABLE:
                 width=90,
                 on_change=self._on_simple_change,
                 label_style=ft.TextStyle(color=cnn_color),
-                border_color=cnn_color,
+                border=ft.OutlineInputBorder(side=ft.BorderSide(color=cnn_color)),
             )
             self.image_w_field = make_text_field(
                 label="Width",
@@ -2120,7 +2120,7 @@ if FLET_AVAILABLE:
                 width=90,
                 on_change=self._on_simple_change,
                 label_style=ft.TextStyle(color=cnn_color),
-                border_color=cnn_color,
+                border=ft.OutlineInputBorder(side=ft.BorderSide(color=cnn_color)),
             )
             self.classes_field = make_text_field(
                 label="Classes",
@@ -2128,7 +2128,7 @@ if FLET_AVAILABLE:
                 width=90,
                 on_change=self._on_simple_change,
                 label_style=ft.TextStyle(color=common_color),
-                border_color=common_color,
+                border=ft.OutlineInputBorder(side=ft.BorderSide(color=common_color)),
             )
             self.momentum_field = make_text_field(
                 label="Momentum",
@@ -2136,7 +2136,7 @@ if FLET_AVAILABLE:
                 width=110,
                 on_change=self._on_simple_change,
                 label_style=ft.TextStyle(color=common_color),
-                border_color=common_color,
+                border=ft.OutlineInputBorder(side=ft.BorderSide(color=common_color)),
             )
             self.lr_decay_field = make_text_field(
                 label="LR decay",
@@ -2144,7 +2144,7 @@ if FLET_AVAILABLE:
                 width=110,
                 on_change=self._on_simple_change,
                 label_style=ft.TextStyle(color=common_color),
-                border_color=common_color,
+                border=ft.OutlineInputBorder(side=ft.BorderSide(color=common_color)),
             )
             self.lr_mult_field = make_text_field(
                 label="LR multiplier",
@@ -2152,7 +2152,7 @@ if FLET_AVAILABLE:
                 width=110,
                 on_change=self._on_simple_change,
                 label_style=ft.TextStyle(color=common_color),
-                border_color=common_color,
+                border=ft.OutlineInputBorder(side=ft.BorderSide(color=common_color)),
             )
             self._register_field(("global", "image_h"), self.image_h_field)
             self._register_field(("global", "image_w"), self.image_w_field)
@@ -2192,6 +2192,11 @@ if FLET_AVAILABLE:
             )
             self.status_text = ft.Text("", size=13, font_family=MONO)
             hint = "Click a layer to expand or collapse its properties."
+            self.add_dense_button = ft.Button(
+                "+ Hidden",
+                on_click=self._add_dense,
+                style=BUTTON_CURSOR,
+            )
             self.sections = {
                 "stages": self._make_section(
                     "stages",
@@ -2217,11 +2222,7 @@ if FLET_AVAILABLE:
                     "MLP head",
                     hint,
                     self.dense_rows_column,
-                    [
-                        ft.Button(
-                            "+ Dense", on_click=self._add_dense, style=BUTTON_CURSOR
-                        )
-                    ],
+                    [self.add_dense_button],
                     title_color=dense_color,
                 ),
             }
@@ -2468,6 +2469,10 @@ if FLET_AVAILABLE:
             self.dense_rows_column.controls = [
                 self._make_dense_node(i) for i in range(len(self.dense_rows))
             ]
+            if hasattr(self, "add_dense_button") and self.add_dense_button is not None:
+                self.add_dense_button.text = "+ Hidden"
+                with contextlib.suppress(Exception):
+                    self.add_dense_button.update()
             self._update_section_counts()
             self._safe_update()
 
@@ -2580,7 +2585,7 @@ if FLET_AVAILABLE:
                     value=row["out_c"],
                     width=170,
                     label_style=ft.TextStyle(color=cnn_color),
-                    border_color=cnn_color,
+                    border=ft.OutlineInputBorder(side=ft.BorderSide(color=cnn_color)),
                     content_padding=8,
                     text_size=12,
                     on_change=lambda e, idx=i: self._set_stage(
@@ -2593,7 +2598,7 @@ if FLET_AVAILABLE:
                     value=row["k"],
                     width=170,
                     label_style=ft.TextStyle(color=cnn_color),
-                    border_color=cnn_color,
+                    border=ft.OutlineInputBorder(side=ft.BorderSide(color=cnn_color)),
                     text_size=12,
                     content_padding=8,
                     options=[
@@ -2610,7 +2615,7 @@ if FLET_AVAILABLE:
                     value=row["s"],
                     width=170,
                     label_style=ft.TextStyle(color=cnn_color),
-                    border_color=cnn_color,
+                    border=ft.OutlineInputBorder(side=ft.BorderSide(color=cnn_color)),
                     text_size=12,
                     content_padding=8,
                     options=[
@@ -2626,7 +2631,7 @@ if FLET_AVAILABLE:
                     value=row["p"],
                     width=170,
                     label_style=ft.TextStyle(color=cnn_color),
-                    border_color=cnn_color,
+                    border=ft.OutlineInputBorder(side=ft.BorderSide(color=cnn_color)),
                     text_size=12,
                     content_padding=8,
                     options=[
@@ -2643,7 +2648,7 @@ if FLET_AVAILABLE:
                     value=row["af"],
                     width=170,
                     label_style=ft.TextStyle(color=cnn_color),
-                    border_color=cnn_color,
+                    border=ft.OutlineInputBorder(side=ft.BorderSide(color=cnn_color)),
                     text_size=12,
                     content_padding=8,
                     options=[ft.dropdown.Option(a) for a in sorted(CONV_ACTIVATIONS)],
@@ -2657,7 +2662,7 @@ if FLET_AVAILABLE:
                     value=row.get("af_args", ""),
                     width=170,
                     label_style=ft.TextStyle(color=cnn_color),
-                    border_color=cnn_color,
+                    border=ft.OutlineInputBorder(side=ft.BorderSide(color=cnn_color)),
                     content_padding=8,
                     text_size=12,
                     disabled=not af_args_editable(row.get("af", "GELU")),
@@ -2672,7 +2677,7 @@ if FLET_AVAILABLE:
                     value=row["lr"],
                     width=170,
                     label_style=ft.TextStyle(color=cnn_color),
-                    border_color=cnn_color,
+                    border=ft.OutlineInputBorder(side=ft.BorderSide(color=cnn_color)),
                     content_padding=8,
                     text_size=12,
                     on_change=lambda e, idx=i: self._set_stage(
@@ -2686,7 +2691,7 @@ if FLET_AVAILABLE:
                     hint_text="same as LR",
                     width=170,
                     label_style=ft.TextStyle(color=cnn_color),
-                    border_color=cnn_color,
+                    border=ft.OutlineInputBorder(side=ft.BorderSide(color=cnn_color)),
                     content_padding=8,
                     text_size=12,
                     on_change=lambda e, idx=i: self._set_stage(
@@ -2700,7 +2705,7 @@ if FLET_AVAILABLE:
                     hint_text="global",
                     width=170,
                     label_style=ft.TextStyle(color=cnn_color),
-                    border_color=cnn_color,
+                    border=ft.OutlineInputBorder(side=ft.BorderSide(color=cnn_color)),
                     content_padding=8,
                     text_size=12,
                     on_change=lambda e, idx=i: self._set_stage(
@@ -2714,7 +2719,7 @@ if FLET_AVAILABLE:
                     hint_text="global",
                     width=170,
                     label_style=ft.TextStyle(color=cnn_color),
-                    border_color=cnn_color,
+                    border=ft.OutlineInputBorder(side=ft.BorderSide(color=cnn_color)),
                     content_padding=8,
                     text_size=12,
                     on_change=lambda e, idx=i: self._set_stage(
@@ -2728,7 +2733,7 @@ if FLET_AVAILABLE:
                     hint_text="1",
                     width=170,
                     label_style=ft.TextStyle(color=cnn_color),
-                    border_color=cnn_color,
+                    border=ft.OutlineInputBorder(side=ft.BorderSide(color=cnn_color)),
                     content_padding=8,
                     text_size=12,
                     on_change=lambda e, idx=i: self._set_stage(
@@ -2777,7 +2782,7 @@ if FLET_AVAILABLE:
                     value=row["k"],
                     width=170,
                     label_style=ft.TextStyle(color=cnn_color),
-                    border_color=cnn_color,
+                    border=ft.OutlineInputBorder(side=ft.BorderSide(color=cnn_color)),
                     text_size=12,
                     content_padding=8,
                     options=[
@@ -2794,7 +2799,7 @@ if FLET_AVAILABLE:
                     value=row["s"],
                     width=170,
                     label_style=ft.TextStyle(color=cnn_color),
-                    border_color=cnn_color,
+                    border=ft.OutlineInputBorder(side=ft.BorderSide(color=cnn_color)),
                     text_size=12,
                     content_padding=8,
                     options=[
@@ -2841,7 +2846,7 @@ if FLET_AVAILABLE:
                 content_padding=8,
                 text_size=12,
                 label_style=ft.TextStyle(color=dense_color),
-                border_color=dense_color,
+                border=ft.OutlineInputBorder(side=ft.BorderSide(color=dense_color)),
                 on_change=lambda e, idx=i: self._set_dense_neurons(
                     idx, e.control.value
                 ),
@@ -2855,7 +2860,7 @@ if FLET_AVAILABLE:
                 content_padding=8,
                 options=[ft.dropdown.Option(a) for a in sorted(DENSE_ACTIVATIONS)],
                 label_style=ft.TextStyle(color=dense_color),
-                border_color=dense_color,
+                border=ft.OutlineInputBorder(side=ft.BorderSide(color=dense_color)),
                 on_select=lambda e, idx=i: self._set_dense_act(idx, e.control.value),
             )
             self._register_field(("dense", i, "act"), act)
@@ -2866,7 +2871,7 @@ if FLET_AVAILABLE:
                 content_padding=8,
                 text_size=12,
                 label_style=ft.TextStyle(color=dense_color),
-                border_color=dense_color,
+                border=ft.OutlineInputBorder(side=ft.BorderSide(color=dense_color)),
                 disabled=not af_args_editable(row.get("act", "GELU")),
                 hint_text="default",
                 on_change=lambda e, idx=i: self._set_dense(
@@ -2881,7 +2886,7 @@ if FLET_AVAILABLE:
                 content_padding=8,
                 text_size=12,
                 label_style=ft.TextStyle(color=dense_color),
-                border_color=dense_color,
+                border=ft.OutlineInputBorder(side=ft.BorderSide(color=dense_color)),
                 on_change=lambda e, idx=i: self._set_dense(idx, "lr", e.control.value),
             )
             self._register_field(("dense", i, "lr"), lr)
@@ -2893,7 +2898,7 @@ if FLET_AVAILABLE:
                 content_padding=8,
                 text_size=12,
                 label_style=ft.TextStyle(color=dense_color),
-                border_color=dense_color,
+                border=ft.OutlineInputBorder(side=ft.BorderSide(color=dense_color)),
                 on_change=lambda e, idx=i: self._set_dense(
                     idx, "momentum", e.control.value
                 ),
@@ -2907,7 +2912,7 @@ if FLET_AVAILABLE:
                 content_padding=8,
                 text_size=12,
                 label_style=ft.TextStyle(color=dense_color),
-                border_color=dense_color,
+                border=ft.OutlineInputBorder(side=ft.BorderSide(color=dense_color)),
                 on_change=lambda e, idx=i: self._set_dense(
                     idx, "lr_base", e.control.value
                 ),
@@ -3048,13 +3053,29 @@ if FLET_AVAILABLE:
             self._schedule_preview()
 
         def _add_dense(self, e=None):
-            """Insert a new hidden dense layer before the output layer."""
+            """Add a dense layer: first creates output page, then inserts hidden before output."""
             if len(self.dense_rows) >= MAX_DENSE:
                 self._show_message(
                     "Limit reached", f"At most {MAX_DENSE} dense layers are supported."
                 )
                 return
-            self.dense_rows.insert(max(0, len(self.dense_rows) - 1), self._new_dense())
+            if not self.dense_rows:
+                n_out = _to_int(self.classes_field.value) if self.classes_field else _to_int(self.classes_text)
+                if n_out is None or n_out < 1:
+                    n_out = 3
+                act = default_output_activation(self.task_name, n_out)
+                self.dense_rows.append(
+                    {
+                        "neurons": str(n_out),
+                        "act": act,
+                        "lr": "0.01",
+                        "momentum": "0.0",
+                        "lr_base": "0.01",
+                        "af_args": format_af_args(default_af_args(act, n_out)),
+                    }
+                )
+            else:
+                self.dense_rows.insert(len(self.dense_rows) - 1, self._new_dense())
             self._rebuild_dense_nodes(reset=True)
             self._schedule_preview()
 
