@@ -2388,6 +2388,12 @@ if FLET_AVAILABLE:
                         "out_size": str(hidden_n), "act": act, "lr": "0.01", "momentum": "0.0", "lr_base": "0.01",
                         "af_args": format_af_args(default_af_args(act, hidden_n)),
                     })
+                # Flip the button immediately so the user sees feedback even if
+                # node rendering below fails.
+                if hasattr(self, "add_dense_button") and self.add_dense_button is not None:
+                    self.add_dense_button.text = "+ Output" if not self.dense_rows else "+ Hidden"
+                    with contextlib.suppress(Exception):
+                        self.add_dense_button.update()
                 self._rebuild_dense_nodes()
                 self._safe_update()
                 self._schedule_preview()
