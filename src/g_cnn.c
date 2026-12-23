@@ -1,10 +1,12 @@
 /**
  * @file g_cnn.c
+ *
  * @brief Implementation of the hybrid CNN network declared in g_cnn.h.
  *
  * @date December, 2026
- *
  * @author Gino Francesco Bogo
+ * @copyright Copyright (c) 2026 Gino Francesco Bogo. MIT License.
+ * @version 1.0.0
  */
 
 #include "g_cnn.h"

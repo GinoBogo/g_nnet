@@ -1,10 +1,12 @@
 /**
  * @file g_conv.c
+ *
  * @brief Implementation of the 2-D convolution operations declared in g_conv.h.
  *
  * @date December, 2026
- *
  * @author Gino Francesco Bogo
+ * @copyright Copyright (c) 2026 Gino Francesco Bogo. MIT License.
+ * @version 1.0.0
  */
 
 #include "g_conv.h"

@@ -3,12 +3,11 @@
 """
 @file dataset_7segment_led.py
 
+@brief Generate a 7-segment LED dataset with noise (train/test CSVs).
+
 @date April, 2025
-
 @author Gino Francesco Bogo
-
-@license MIT License
-
+@copyright Copyright (c) 2025 Gino Francesco Bogo. MIT License.
 @version 1.0.0
 """
 
@@ -238,3 +237,6 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+# -----------------------------------------------------------------------------
+# End of File

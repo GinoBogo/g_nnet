@@ -1,5 +1,12 @@
 #!/usr/bin/env bash
-# Author: Gino Francesco Bogo
+# @file build.sh
+#
+# @brief Configure and build the project with CMake.
+#
+# @date March, 2025
+# @author Gino Francesco Bogo
+# @copyright Copyright (c) 2025 Gino Francesco Bogo. MIT License.
+# @version 1.0.0
 
 set -euo pipefail
 
@@ -27,3 +34,6 @@ if [ -f "compile_commands.json" ]; then
 fi
 
 echo '... Done!'
+
+# -----------------------------------------------------------------------------
+# End of File

@@ -7,10 +7,16 @@
 # ]
 # ///
 
-# @file generate_mlp_layout.py
-#
-# @date December, 2026
-# @author Gino Francesco Bogo
+"""
+@file generate_mlp_layout.py
+
+@brief Interactive MLP layout/header generator (Flet GUI + CLI).
+
+@date December, 2026
+@author Gino Francesco Bogo
+@copyright Copyright (c) 2026 Gino Francesco Bogo. MIT License.
+@version 1.0.0
+"""
 
 from __future__ import annotations
 
@@ -24,12 +30,54 @@ import shutil
 import subprocess
 import sys
 
-try:
-    import flet as ft
+# Allow running as `python tools/generate_mlp_layout.py` or `./generate_mlp_layout.py`.
+sys.path.insert(0, os.path.dirname(__file__))
 
-    FLET_AVAILABLE = True
-except ImportError:
-    FLET_AVAILABLE = False
+from libs.af import (  # noqa: E402
+    AF_ARGS_EDITABLE,
+    AF_ARGS_INIT,
+    af_args_editable,
+    default_af_args,
+    default_output_activation,
+    format_af_args,
+    normalize_af_args,
+    parse_af_args_spec,
+    parse_af_args_text,
+    recommend_loss,
+    _validate_af_args_values,
+)
+from libs.codefmt import clang_format, clang_format_available, clang_format_text, write_outputs  # noqa: E402
+from libs.layout_io import (  # noqa: E402
+    _json_float,
+    _json_int,
+    _json_numbers,
+    _read_training_keys,
+    check_header,
+    layout_to_text,
+    load_layout_file,
+    save_layout_file,
+)
+from libs.ui_common import (  # noqa: E402
+    BUTTON_CURSOR,
+    FLET_AVAILABLE,
+    FIELD_BOX_H,
+    FIELD_H,
+    MONO,
+    SRC_SIZE,
+    _ask_activation,
+    _ask_choice,
+    _ask_float,
+    _ask_int,
+    _coerce_float,
+    _positive_float,
+    _to_float,
+    _to_int,
+    flet_available,
+    ft,
+    highlight_c_code,
+    make_dropdown,
+    make_text_field,
+)
 
 # ------------------------------------------------------------------------------
 # Constants
@@ -52,21 +100,6 @@ ACTIVATION_FUNCTIONS = [
 HIDDEN_DEFAULT = "LEAKY_RELU"
 CLASS_OUTPUT_DEFAULT = "SOFTMAX"
 REG_OUTPUT_DEFAULT = "LINEAR"
-AF_ARGS_INIT = {
-    "LINEAR": ("{0.0f}", 1),
-    "TANH": ("{0.0f}", 1),
-    "RELU": ("{0.0f}", 1),
-    "LEAKY_RELU": ("{0.01f}", 1),
-    "SWISH": ("{0.01f}", 1),
-    "ELU": ("{0.01f}", 1),
-    "SOFTPLUS": ("{0.0f}", 1),
-    "GELU": ("{0.0f}", 1),
-    "HARD_SWISH": ("{0.0f}", 1),
-    "SIGMOID": ("{0.0f}", 1),
-    "SOFTMAX": ("{0.0f, 0.0f}", 2),
-}
-# Activations whose AF args are meaningful user parameters.
-AF_ARGS_EDITABLE = {"LEAKY_RELU", "ELU", "PRELU"}
 
 # Generated file names
 MLP_HEADER_NAME = "mlp_layout.h"
@@ -81,10 +114,6 @@ DEFAULT_LAYOUT_FILE = "mlp_layout.json"
 MAX_HIDDEN_LAYERS = 16
 MAX_NEURONS = 10000
 LARGE_LAYOUT_WARN_BYTES = 8 * 1024 * 1024
-
-# Display / styling
-MONO = "DejaVu Sans Mono"
-SRC_SIZE = 14
 
 # ------------------------------------------------------------------------------
 # C templates
@@ -244,121 +273,13 @@ def recommend_hidden_sizes(n_inputs, n_outputs, n_hidden):
     return hidden
 
 
-def default_output_activation(task, n_outputs):
-    """Return the default output activation for the task and output count."""
-    if task == "classification":
-        return CLASS_OUTPUT_DEFAULT if n_outputs > 1 else "SIGMOID"
-    return REG_OUTPUT_DEFAULT
 
 
-def recommend_loss(activations, task, explicit_loss=None):
-    """Return the recommended loss for the activations and task."""
-    if explicit_loss:
-        return explicit_loss
-    if activations and activations[-1] == "SOFTMAX":
-        return "LOSS_CROSS_ENTROPY"
-    if task == "classification" and activations and activations[-1] == "SIGMOID":
-        return "LOSS_MSE"
-    return "LOSS_MSE"
 
 
-def default_af_args(act, neurons):
-    """Return the default AF args list for an activation and layer size."""
-    if act == "PRELU":
-        return [0.01] * neurons
-    init, _ = AF_ARGS_INIT.get(act, ("{0.0f}", 1))
-    inner = init.strip("{}")
-    return [float(x.strip().removesuffix("f")) for x in inner.split(",")]
 
 
-def af_args_editable(act):
-    """Return True when AF args are a meaningful user parameter."""
-    return act in AF_ARGS_EDITABLE
 
-
-def format_af_args(values):
-    """Format AF args as a comma-separated string for UI/CLI display."""
-    return ", ".join(format(v, ".6g") for v in values)
-
-
-def parse_af_args_text(text, act, neurons, label):
-    """Parse a comma-separated AF args string for one layer."""
-    raw = str(text).strip()
-    if not raw or raw.lower() == "default":
-        return default_af_args(act, neurons)
-    parts = [p for p in raw.replace(";", ",").split(",") if p.strip()]
-    if not parts:
-        raise ValueError(f"{label}: AF args must list at least one number.")
-    values = []
-    for part in parts:
-        try:
-            value = float(part.strip())
-        except ValueError as exc:
-            raise ValueError(f"{label}: AF args must be numbers.") from exc
-        if not math.isfinite(value):
-            raise ValueError(f"{label}: AF args must be finite numbers.")
-        values.append(value)
-    _validate_af_args_values(values, act, neurons, label)
-    return values
-
-
-def _validate_af_args_values(values, act, neurons, label):
-    """Validate AF args length/values for one layer."""
-    if not values:
-        raise ValueError(f"{label}: AF args must list at least one number.")
-    if act == "PRELU" and len(values) != neurons:
-        raise ValueError(
-            f"{label}: PRELU needs {neurons} AF args (one per neuron), got {len(values)}."
-        )
-    if act == "SOFTMAX" and len(values) < 2:
-        raise ValueError(f"{label}: SOFTMAX needs at least 2 AF args.")
-
-
-def normalize_af_args(af_args, activations, layers):
-    """Validate and normalize AF args for hidden/output layers."""
-    n_pages = len(activations)
-    if af_args is None:
-        return [
-            default_af_args(act, layers[i + 1]) for i, act in enumerate(activations)
-        ]
-    if not isinstance(af_args, list) or len(af_args) != n_pages:
-        raise ValueError("AF args count must match hidden+output layers.")
-    out = []
-    for i, (act, item) in enumerate(zip(activations, af_args), 1):
-        neurons = layers[i]
-        label = f"Layer {i} ({act})"
-        if not isinstance(item, list) or not item:
-            raise ValueError(f"{label}: AF args must be a non-empty list of numbers.")
-        values = []
-        for value in item:
-            number = _coerce_float(value)
-            if number is None:
-                raise ValueError(f"{label}: AF args must be finite numbers.")
-            values.append(number)
-        _validate_af_args_values(values, act, neurons, label)
-        out.append(values)
-    return out
-
-
-def parse_af_args_spec(text, activations, layers):
-    """Parse --af-args from JSON or ';'/' ,' separated layer values."""
-    raw = text.strip()
-    if raw.startswith("["):
-        try:
-            data = json.loads(raw)
-        except json.JSONDecodeError as exc:
-            raise ValueError(f"--af-args is not valid JSON: {exc}") from exc
-        return normalize_af_args(data, activations, layers)
-    segments = raw.split(";")
-    if len(segments) != len(activations):
-        raise ValueError(
-            f"--af-args needs {len(activations)} layer entries separated by ';'."
-        )
-    values = []
-    for i, (seg, act) in enumerate(zip(segments, activations), 1):
-        neurons = layers[i]
-        values.append(parse_af_args_text(seg, act, neurons, f"Layer {i} ({act})"))
-    return values
 
 
 def estimate_float_bytes(layers, af_args=None):
@@ -607,178 +528,24 @@ def render_files(
 _clang_format_available = None
 
 
-def clang_format_available():
-    """Return True when clang-format is available on PATH."""
-    global _clang_format_available
-    if _clang_format_available is None:
-        _clang_format_available = shutil.which("clang-format") is not None
-    return _clang_format_available
 
 
-def clang_format(path):
-    """Format a file in place with clang-format when available."""
-    if not clang_format_available():
-        return False
-    try:
-        subprocess.run(["clang-format", "-i", path], check=True)
-        return True
-    except (subprocess.CalledProcessError, FileNotFoundError):
-        return False
-
-
-def clang_format_text(text, filename):
-    """Format C source text with clang-format, or return it unchanged."""
-    if not clang_format_available():
-        return text
-    try:
-        result = subprocess.run(
-            ["clang-format", f"--assume-filename={filename}"],
-            input=text,
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-    except (subprocess.CalledProcessError, FileNotFoundError, OSError):
-        return text
-    return result.stdout or text
-
-
-def write_outputs(output_dir, header, source, overwrite=False):
-    """Write generated header/source files and return status messages."""
-    messages = []
-    os.makedirs(output_dir, exist_ok=True)
-    for filename, text, kind in (
-        (MLP_HEADER_NAME, header, "Header"),
-        (MLP_SOURCE_NAME, source, "Source"),
-    ):
-        path = os.path.join(output_dir, filename)
-        if os.path.exists(path) and not overwrite:
-            messages.append(
-                f"{kind} file '{filename}' already exists; skipped "
-                "(use --overwrite to replace)."
-            )
-            continue
-        with open(path, "w") as f:
-            f.write(text)
-        messages.append(f"{kind} file '{filename}' generated successfully.")
-        if clang_format(path):
-            messages.append(f"  Formatted '{filename}' with clang-format.")
-        else:
-            messages.append(
-                f"  clang-format not available; skipping formatting of '{filename}'."
-            )
-    return messages
 
 
 # ------------------------------------------------------------------------------
 # Layout files (JSON)
 # ------------------------------------------------------------------------------
-def _json_int(value):
-    """Parse a JSON value as an integer, or return None."""
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, int):
-        return value
-    if isinstance(value, float) and value.is_integer():
-        return int(value)
-    return None
 
 
-def _json_float(value):
-    """Parse a JSON value as a finite float, or return None."""
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    try:
-        number = float(value)
-    except OverflowError:
-        return None
-    return number if math.isfinite(number) else None
 
 
-def _check_header(data):
-    """Validate the layout JSON file type and version."""
-    if not isinstance(data, dict):
-        raise TypeError("the file must contain a JSON object.")
-    kind = data.get("type")
-    if kind is not None and kind != LAYOUT_FILE_TYPE:
-        raise ValueError(
-            f'this is a "{kind}" file, but this script reads "{LAYOUT_FILE_TYPE}" files.'
-        )
-    version = _json_int(data.get("version", LAYOUT_FILE_VERSION))
-    if version is None or not 1 <= version <= LAYOUT_FILE_VERSION:
-        raise ValueError(f"unsupported file version {data.get('version')!r}.")
 
 
-def _read_training_keys(data, keys):
-    """Read and validate numeric training keys from layout JSON."""
-    values = {}
-    for key, default, valid, rule in keys:
-        value = _json_float(data.get(key, default))
-        if value is None or not valid(value):
-            raise ValueError(f'"{key}" must be {rule}.')
-        values[key] = value
-    return values
-
-
-def layout_to_text(data):
-    """Serialize a layout dictionary as formatted JSON text."""
-    lines = ["{"]
-    items = list(data.items())
-    for n, (key, value) in enumerate(items):
-        comma = "," if n < len(items) - 1 else ""
-        if isinstance(value, list) and value and isinstance(value[0], dict):
-            lines.append(f"  {json.dumps(key)}: [")
-            for j, item in enumerate(value):
-                sep = "," if j < len(value) - 1 else ""
-                lines.append(f"    {json.dumps(item)}{sep}")
-            lines.append(f"  ]{comma}")
-        else:
-            lines.append(f"  {json.dumps(key)}: {json.dumps(value)}{comma}")
-    lines.append("}")
-    return "\n".join(lines) + "\n"
-
-
-def load_layout_file(path):
-    """Load and validate a layout JSON file from disk."""
-    try:
-        with open(path, encoding="utf-8") as f:
-            data = json.load(f)
-    except OSError as exc:
-        raise ValueError(f"cannot read '{path}': {exc.strerror or exc}") from exc
-    except UnicodeDecodeError as exc:
-        raise ValueError(f"'{path}' is not a text file.") from exc
-    except json.JSONDecodeError as exc:
-        raise ValueError(f"'{path}' is not valid JSON ({exc}).") from exc
-    return layout_from_dict(data)
-
-
-def save_layout_file(path, data):
-    """Write a layout dictionary to a JSON file."""
-    with open(path, "w", encoding="utf-8") as f:
-        f.write(layout_to_text(data))
-
-
-def _json_numbers(data, key, count, default, valid, rule):
-    """Read a fixed-length numeric list from layout JSON."""
-    raw = data.get(key)
-    if raw is None:
-        return [default] * count
-    if not isinstance(raw, list) or len(raw) != count:
-        raise ValueError(
-            f'"{key}" must list {count} numbers (hidden layers, then output).'
-        )
-    values = []
-    for i, item in enumerate(raw, 1):
-        number = _json_float(item)
-        if number is None or not valid(number):
-            raise ValueError(f'"{key}" entry {i} must be {rule}.')
-        values.append(number)
-    return values
 
 
 def layout_from_dict(data):
     """Validate and normalize a layout dictionary."""
-    _check_header(data)
+    check_header(data, LAYOUT_FILE_TYPE, LAYOUT_FILE_VERSION)
     task = data.get("task", "classification")
     if task not in ("classification", "regression"):
         raise ValueError('"task" must be "classification" or "regression".')
@@ -920,76 +687,8 @@ def layout_to_dict(
 # ------------------------------------------------------------------------------
 # CLI wizard (text prompts)
 # ------------------------------------------------------------------------------
-def _ask_int(prompt, min_value=1, default=None):
-    """Prompt for an integer value with optional minimum/default."""
-    while True:
-        suffix = f" [{default}]" if default is not None else ""
-        raw = input(f"{prompt}{suffix}: ").strip()
-        if not raw and default is not None:
-            return default
-        try:
-            value = int(raw)
-        except ValueError:
-            print("Please enter a whole number.")
-            continue
-        if value < min_value:
-            print(f"Please enter a value >= {min_value}.")
-            continue
-        return value
 
 
-def _ask_float(prompt, default, min_value=None, max_exclusive=None, min_exclusive=None):
-    """Prompt for a float value with optional bounds/default."""
-    while True:
-        raw = input(f"{prompt} [{default}]: ").strip()
-        if not raw:
-            value = float(default)
-        else:
-            try:
-                value = float(raw)
-            except ValueError:
-                print("Please enter a number.")
-                continue
-        if not math.isfinite(value):
-            print("Please enter a finite number.")
-            continue
-        if min_exclusive is not None and value <= min_exclusive:
-            print(f"Please enter a value > {min_exclusive}.")
-            continue
-        if min_value is not None and value < min_value:
-            print(f"Please enter a value >= {min_value}.")
-            continue
-        if max_exclusive is not None and value >= max_exclusive:
-            print(f"Please enter a value < {max_exclusive}.")
-            continue
-        return value
-
-
-def _ask_choice(prompt, choices, default):
-    """Prompt until the user selects one of the allowed choices."""
-    choices_str = "/".join(choices)
-    while True:
-        raw = input(f"{prompt} ({choices_str}) [{default}]: ").strip().lower()
-        if not raw:
-            return default
-        if raw in choices:
-            return raw
-        print(f"Please choose one of: {choices_str}.")
-
-
-def _ask_activation(prompt, default, choices, show_available=True, sort_choices=True):
-    """Prompt for a valid activation function name."""
-    choice_list = sorted(choices) if sort_choices else list(choices)
-    default = default.upper()
-    if show_available:
-        print(f"  available: {', '.join(choice_list)}")
-    while True:
-        raw = input(f"{prompt} [{default}]: ").strip().upper()
-        if not raw:
-            return default
-        if raw in choices:
-            return raw
-        print(f"Please choose one of: {', '.join(choice_list)}")
 
 
 def prompt_easy(task_hint="classification"):
@@ -1136,26 +835,7 @@ def prompt_momentums(n_hidden_output):
 # ------------------------------------------------------------------------------
 # Shared UI helpers
 # ------------------------------------------------------------------------------
-def _to_int(text):
-    """Parse text as an integer, or return None."""
-    try:
-        return int(str(text).strip())
-    except ValueError:
-        return None
 
-
-def _coerce_float(value):
-    """Coerce a value to a finite float, or return None."""
-    try:
-        result = float(value)
-    except (TypeError, ValueError):
-        return None
-    return result if math.isfinite(result) else None
-
-
-def _to_float(text):
-    """Parse text as a finite float, or return None."""
-    return _coerce_float(text)
 
 
 def check_ui_limits(data):
@@ -1270,134 +950,7 @@ def render_network_flet(
     )
 
 
-def highlight_c_code(code):
-    """Return Flet TextSpans for simple C syntax highlighting."""
-    import re
 
-    colors = {
-        "keyword": "#96CBFE",
-        "type": "#FFFFB6",
-        "number": "#FF73FD",
-        "string": "#A8FF60",
-        "comment": "#7C7C7C",
-        "preproc": "#C6C5FE",
-        "func": "#FFD2A7",
-        "text": "#F6F3E8",
-    }
-    keywords = {
-        "if",
-        "else",
-        "for",
-        "while",
-        "do",
-        "return",
-        "switch",
-        "case",
-        "break",
-        "continue",
-        "default",
-        "goto",
-        "sizeof",
-        "typedef",
-        "struct",
-        "enum",
-        "union",
-        "const",
-        "static",
-        "extern",
-        "void",
-        "unsigned",
-        "signed",
-    }
-    types = {
-        "int",
-        "float",
-        "double",
-        "char",
-        "long",
-        "short",
-        "size_t",
-        "g_mlp_t",
-        "g_pages_t",
-        "g_page_t",
-        "g_layer_t",
-        "g_neurons_t",
-        "g_neuron_t",
-        "g_act_func_type_t",
-    }
-    token_re = re.compile(
-        r"(?P<comment>//[^\n]*|/\*.*?\*/)"
-        r"|(?P<preproc>^\s*#\s*\w+)"
-        r'|(?P<string>"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\')'
-        r"|(?P<number>\b\d+(?:\.\d+)?(?:f|u)?\b)"
-        r"|(?P<ident>\b[A-Za-z_]\w*\b)"
-        r"|(?P<space>\s+)"
-        r"|(?P<other>.)",
-        re.MULTILINE | re.DOTALL,
-    )
-    spans = []
-    for m in token_re.finditer(code):
-        kind = m.lastgroup
-        text = m.group()
-        color = colors["text"]
-        if kind == "comment":
-            color = colors["comment"]
-        elif kind == "preproc":
-            color = colors["preproc"]
-        elif kind == "string":
-            color = colors["string"]
-        elif kind == "number":
-            color = colors["number"]
-        elif kind == "ident":
-            if text in keywords:
-                color = colors["keyword"]
-            elif text in types:
-                color = colors["type"]
-            elif re.match(r"^[A-Z_][A-Z0-9_]{2,}$", text):
-                color = colors["preproc"]
-            else:
-                # function call heuristic
-                rest = code[m.end() : m.end() + 1]
-                if rest == "(":
-                    color = colors["func"]
-        spans.append(
-            ft.TextSpan(
-                text,
-                style=ft.TextStyle(color=color, font_family=MONO, size=SRC_SIZE),
-            )
-        )
-    return spans
-
-
-# Height of the drawn outline of every TextField and Dropdown in the UI.
-FIELD_H = 40
-# A Dropdown's `height` also covers the 8 px the floating label takes, so its
-# outline is `height - 8`. Both controls use this box height so their outlines
-# line up when they sit side by side.
-FIELD_BOX_H = FIELD_H + 8
-
-
-def make_text_field(**kwargs):
-    """TextField whose outline is FIELD_H high, like make_dropdown().
-
-    A dense TextField is only as tall as its content, and `height` /
-    `size_constraints` do not change the drawn outline. Give it an invisible
-    suffix with a minimum height of FIELD_H instead: the input decorator can
-    never be shorter than its suffix. The suffix has no minimum width, so it
-    takes no room from the text.
-    """
-    return ft.TextField(
-        dense=True,
-        height=FIELD_BOX_H,
-        suffix_icon=ft.Container(width=0, height=0),
-        suffix_icon_size_constraints=ft.BoxConstraints(min_width=0, min_height=FIELD_H),
-        **kwargs,
-    )
-
-
-def make_dropdown(**kwargs):
-    """Dropdown whose outline is FIELD_H high (box FIELD_BOX_H)."""
-    return ft.Dropdown(dense=True, height=FIELD_BOX_H, **kwargs)
 
 
 # ------------------------------------------------------------------------------
@@ -2550,7 +2103,7 @@ if FLET_AVAILABLE:
         async def _load_chosen(self, path):
             """Load a chosen layout file into the UI."""
             try:
-                data = load_layout_file(path)
+                data = load_layout_file(path, layout_from_dict)
                 check_ui_limits(data)
             except ValueError as exc:
                 self._show_message("Could not open layout", str(exc))
@@ -2660,7 +2213,7 @@ if FLET_AVAILABLE:
                     lr_bases=params["lr_bases"],
                     af_args=params["af_args"],
                 )
-                messages = write_outputs(outdir, header, source, overwrite=overwrite)
+                messages = write_outputs(outdir, header, source, MLP_HEADER_NAME, MLP_SOURCE_NAME, overwrite=overwrite)
             except OSError as exc:
                 self._show_message("Could not write files", str(exc))
                 return
@@ -2690,23 +2243,6 @@ if FLET_AVAILABLE:
 # ------------------------------------------------------------------------------
 # Entrypoints
 # ------------------------------------------------------------------------------
-def flet_available(fallback="the text wizard"):
-    """Report Flet availability and print a fallback hint."""
-    if not FLET_AVAILABLE:
-        print(f"Tip: 'pip install flet' enables the Flet UI. Using {fallback}.\n")
-        return False
-    return True
-
-
-def _positive_float(text):
-    """Parse a positive finite float for argparse."""
-    try:
-        value = float(text)
-    except ValueError as exc:
-        raise argparse.ArgumentTypeError("must be a number") from exc
-    if not math.isfinite(value) or value <= 0:
-        raise argparse.ArgumentTypeError("must be a finite value > 0")
-    return value
 
 
 def _csv_layers(parser, text):
@@ -2955,7 +2491,7 @@ def main():
     loaded = None
     if args.load:
         try:
-            loaded = load_layout_file(args.load)
+            loaded = load_layout_file(args.load, layout_from_dict)
         except ValueError as exc:
             parser.error(str(exc))
         loaded = _apply_overrides(loaded, args, parser)
@@ -3085,7 +2621,12 @@ def main():
         af_args=params["af_args"],
     )
     for message in write_outputs(
-        args.output_dir, header, source, overwrite=args.overwrite
+        args.output_dir,
+        header,
+        source,
+        MLP_HEADER_NAME,
+        MLP_SOURCE_NAME,
+        overwrite=args.overwrite,
     ):
         print(message)
 
@@ -3099,3 +2640,6 @@ if __name__ == "__main__":
     except EOFError:
         print("\nMLP Layout Generator: input closed; cancelled.", file=sys.stderr)
         sys.exit(130)
+
+# -----------------------------------------------------------------------------
+# End of File

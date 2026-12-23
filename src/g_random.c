@@ -1,11 +1,13 @@
 /**
  * @file g_random.c
+ *
  * @brief Implementation of the global pseudo-random generator declared in
  *        g_random.h.
  *
  * @date April, 2025
- *
  * @author Gino Francesco Bogo
+ * @copyright Copyright (c) 2025 Gino Francesco Bogo. MIT License.
+ * @version 1.0.0
  */
 
 #include "g_random.h"

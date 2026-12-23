@@ -1,4 +1,13 @@
 #!/usr/bin/env bash
+# @file generate_mlp_layout.sh
+#
+# @brief Create the venv if needed and launch the MLP layout generator GUI.
+#
+# @date December, 2025
+# @author Gino Francesco Bogo
+# @copyright Copyright (c) 2025 Gino Francesco Bogo. MIT License.
+# @version 1.0.0
+
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -31,3 +40,6 @@ else
     nohup ./generate_mlp_layout.py > generate_mlp_layout.log 2>&1 &
     disown
 fi
+
+# -----------------------------------------------------------------------------
+# End of File

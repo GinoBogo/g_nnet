@@ -1,10 +1,15 @@
 #!/usr/bin/env python3
 
-# @file convert_7segment_to_digits.py
-#
-# @date May, 2025
-#
-# @author Gino Francesco Bogo
+"""
+@file convert_7segment_to_digits.py
+
+@brief Convert 7-segment LED bit patterns to decimal digit labels (CSV).
+
+@date May, 2025
+@author Gino Francesco Bogo
+@copyright Copyright (c) 2025 Gino Francesco Bogo. MIT License.
+@version 1.0.0
+"""
 
 
 import argparse
@@ -94,3 +99,6 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+# -----------------------------------------------------------------------------
+# End of File

@@ -1,10 +1,12 @@
 /**
  * @file g_conv.h
+ *
  * @brief 2-D convolution layer: forward pass, backpropagation and SGD updates.
  *
  * @date December, 2026
- *
  * @author Gino Francesco Bogo
+ * @copyright Copyright (c) 2026 Gino Francesco Bogo. MIT License.
+ * @version 1.0.0
  */
 
 #ifndef G_CONV_H

@@ -1,11 +1,18 @@
-// -----------------------------------------------------------------------------
-// @file no_alloc_check.c
-//
-// Contract check: src/ must never allocate or free memory. Every buffer
-// (pages, layers, neurons, velocity, stages) is caller-owned static storage
-// here. The link uses --wrap=malloc/calloc/realloc/free, so any library call
-// to those symbols traps instead of silently allocating.
-// -----------------------------------------------------------------------------
+/**
+ * @file no_alloc_check.c
+ *
+ * @brief Contract check: src/ must never allocate or free memory.
+ *
+ * @details Every buffer (pages, layers, neurons, velocity, stages) is
+ *          caller-owned static storage here. The link uses
+ *          --wrap=malloc/calloc/realloc/free, so any library call to those
+ *          symbols traps instead of silently allocating.
+ *
+ * @date December, 2026
+ * @author Gino Francesco Bogo
+ * @copyright Copyright (c) 2026 Gino Francesco Bogo. MIT License.
+ * @version 1.0.0
+ */
 
 #include <stddef.h> // NULL
 #include <stdint.h> // uint32_t
@@ -392,4 +399,3 @@ int main(void) {
 
 // -----------------------------------------------------------------------------
 // End of File
-// -----------------------------------------------------------------------------

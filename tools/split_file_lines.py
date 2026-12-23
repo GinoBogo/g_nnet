@@ -1,10 +1,15 @@
 #!/usr/bin/env python3
 
-# @file split_file_lines.py
-#
-# @date May, 2025
-#
-# @author Gino Francesco Bogo
+"""
+@file split_file_lines.py
+
+@brief Split a file into two files at a given line count.
+
+@date May, 2025
+@author Gino Francesco Bogo
+@copyright Copyright (c) 2025 Gino Francesco Bogo. MIT License.
+@version 1.0.0
+"""
 
 import argparse
 
@@ -77,3 +82,6 @@ if __name__ == "__main__":
 
     # Call the function with parsed arguments
     split_file_lines(args.input, args.output1, args.output2, args.lines)
+
+# -----------------------------------------------------------------------------
+# End of File

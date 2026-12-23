@@ -1,10 +1,12 @@
 /**
  * @file g_pool.h
+ *
  * @brief 2-D max-pooling layer: forward pass and argmax scatter backward.
  *
  * @date December, 2026
- *
  * @author Gino Francesco Bogo
+ * @copyright Copyright (c) 2026 Gino Francesco Bogo. MIT License.
+ * @version 1.0.0
  */
 
 #ifndef G_POOL_H

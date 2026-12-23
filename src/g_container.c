@@ -1,11 +1,13 @@
 /**
  * @file g_container.c
+ *
  * @brief Implementation of the container accessors declared in
  *        g_container.h.
  *
  * @date April, 2025
- *
  * @author Gino Francesco Bogo
+ * @copyright Copyright (c) 2025 Gino Francesco Bogo. MIT License.
+ * @version 1.0.0
  */
 
 #include "g_container.h"

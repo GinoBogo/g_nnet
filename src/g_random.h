@@ -1,11 +1,13 @@
 /**
  * @file g_random.h
+ *
  * @brief Global 32-bit pseudo-random generator (xoshiro256**) used for weight
  *        initialization.
  *
  * @date April, 2025
- *
  * @author Gino Francesco Bogo
+ * @copyright Copyright (c) 2025 Gino Francesco Bogo. MIT License.
+ * @version 1.0.0
  */
 
 #ifndef G_RANDOM_H

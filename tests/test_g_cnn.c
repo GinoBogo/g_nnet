@@ -1,9 +1,14 @@
-// -----------------------------------------------------------------------------
-// @file test_g_cnn.c
-//
-// Regression tests for the native CNN modules: Conv2D, MaxPool2D and the
-// hybrid CNN + dense runner.
-// -----------------------------------------------------------------------------
+/**
+ * @file test_g_cnn.c
+ *
+ * @brief Regression tests for the native CNN modules: Conv2D, MaxPool2D and
+ *        the hybrid CNN + dense runner.
+ *
+ * @date December, 2026
+ * @author Gino Francesco Bogo
+ * @copyright Copyright (c) 2026 Gino Francesco Bogo. MIT License.
+ * @version 1.0.0
+ */
 
 #include <math.h>
 #include <stdio.h>

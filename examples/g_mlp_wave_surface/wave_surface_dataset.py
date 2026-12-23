@@ -3,12 +3,11 @@
 """
 @file wave_surface_dataset.py
 
+@brief Generate a damped 2D wave-surface regression dataset (train/test CSVs).
+
 @date December, 2026
-
 @author Gino Francesco Bogo
-
-@license MIT License
-
+@copyright Copyright (c) 2026 Gino Francesco Bogo. MIT License.
 @version 1.0.0
 """
 
@@ -257,3 +256,6 @@ def _validate_positive_int(value):
 
 if __name__ == "__main__":
     main()
+
+# -----------------------------------------------------------------------------
+# End of File

@@ -1,8 +1,15 @@
+/**
+ * @file test_g_mlp.c
+ *
+ * @brief Regression tests for the MLP src/ fixes.
+ *
+ * @date December, 2026
+ * @author Gino Francesco Bogo
+ * @copyright Copyright (c) 2026 Gino Francesco Bogo. MIT License.
+ * @version 1.0.0
+ */
+
 // -----------------------------------------------------------------------------
-// @file test_g_mlp.c
-//
-// Regression tests for the src/ fixes
-//
 // Build & run:
 //   clang -std=c11 -Wall -Wextra -fsanitize=address,undefined -I src all-sources tests/test_g_mlp.c -lm -o /tmp/opencode/test_g_mlp
 //   /tmp/opencode/test_g_mlp

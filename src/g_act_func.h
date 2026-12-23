@@ -1,10 +1,12 @@
 /**
  * @file g_act_func.h
+ *
  * @brief Activation functions and their derivatives.
  *
  * @date December, 2026
- *
  * @author Gino Francesco Bogo
+ * @copyright Copyright (c) 2026 Gino Francesco Bogo. MIT License.
+ * @version 1.0.0
  */
 
 #ifndef G_ACT_FUNC_H
@@ -98,3 +100,6 @@ extern g_act_func_call_t g_act_func_resolve(g_act_func_type_t af_type);
 extern void g_act_func_apply(g_act_func_call_t af_call, g_act_func_args_t af_args, float *z, float *y, float *dy_dz, int n);
 
 #endif // G_ACT_FUNC_H
+
+// -----------------------------------------------------------------------------
+// End of File

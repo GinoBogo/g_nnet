@@ -1,11 +1,13 @@
 /**
  * @file g_mlp.c
+ *
  * @brief Implementation of the Multi-Layer Perceptron (MLP) operations
  *        declared in g_mlp.h.
  *
  * @date December, 2024
- *
  * @author Gino Francesco Bogo
+ * @copyright Copyright (c) 2024 Gino Francesco Bogo. MIT License.
+ * @version 1.0.0
  */
 
 #include "g_mlp.h"

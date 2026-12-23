@@ -1,12 +1,14 @@
 /**
  * @file g_container.h
+ *
  * @brief Plain float data containers shared by all modules: float vectors,
  *        row-major matrices, feature-map tensors, and the indexing helpers
  *        for them.
  *
  * @date April, 2025
- *
  * @author Gino Francesco Bogo
+ * @copyright Copyright (c) 2025 Gino Francesco Bogo. MIT License.
+ * @version 1.0.0
  */
 
 #ifndef G_CONTAINER_H

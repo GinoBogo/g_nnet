@@ -1,10 +1,12 @@
 /**
  * @file g_pool.c
+ *
  * @brief Implementation of the max-pooling operations declared in g_pool.h.
  *
  * @date December, 2026
- *
  * @author Gino Francesco Bogo
+ * @copyright Copyright (c) 2026 Gino Francesco Bogo. MIT License.
+ * @version 1.0.0
  */
 
 #include "g_pool.h"

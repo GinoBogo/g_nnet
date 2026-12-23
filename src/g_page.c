@@ -1,10 +1,12 @@
 /**
  * @file g_page.c
+ *
  * @brief Implementation of the page reset declared in g_page.h.
  *
  * @date April, 2025
- *
  * @author Gino Francesco Bogo
+ * @copyright Copyright (c) 2025 Gino Francesco Bogo. MIT License.
+ * @version 1.0.0
  */
 
 #include "g_page.h"

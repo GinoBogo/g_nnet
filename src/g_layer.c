@@ -1,10 +1,12 @@
 /**
  * @file g_layer.c
+ *
  * @brief Implementation of the layer operations declared in g_layer.h.
  *
  * @date December, 2024
- *
  * @author Gino Francesco Bogo
+ * @copyright Copyright (c) 2024 Gino Francesco Bogo. MIT License.
+ * @version 1.0.0
  */
 
 #include "g_layer.h"

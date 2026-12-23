@@ -1,11 +1,13 @@
 /**
  * @file g_mlp.h
+ *
  * @brief Multi-Layer Perceptron (MLP) over chained pages: creation,
  *        initialization and the per-sample training steps.
  *
  * @date December, 2024
- *
  * @author Gino Francesco Bogo
+ * @copyright Copyright (c) 2024 Gino Francesco Bogo. MIT License.
+ * @version 1.0.0
  */
 
 #ifndef G_MLP_H

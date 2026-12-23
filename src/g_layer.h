@@ -1,11 +1,13 @@
 /**
  * @file g_layer.h
+ *
  * @brief A layer of neurons bound to one page: weight initialization and
  *        forward/backward training steps.
  *
  * @date December, 2024
- *
  * @author Gino Francesco Bogo
+ * @copyright Copyright (c) 2024 Gino Francesco Bogo. MIT License.
+ * @version 1.0.0
  */
 
 #ifndef G_LAYER_H

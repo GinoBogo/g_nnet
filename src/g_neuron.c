@@ -1,10 +1,12 @@
 /**
  * @file g_neuron.c
+ *
  * @brief Implementation of the neuron operations declared in g_neuron.h.
  *
  * @date December, 2024
- *
  * @author Gino Francesco Bogo
+ * @copyright Copyright (c) 2024 Gino Francesco Bogo. MIT License.
+ * @version 1.0.0
  */
 
 #include "g_neuron.h"

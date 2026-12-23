@@ -3,12 +3,11 @@
 """
 @file shapes_dataset.py
 
+@brief Generate a synthetic 8x8 geometric-shapes dataset (train/test CSVs).
+
 @date December, 2026
-
 @author Gino Francesco Bogo
-
-@license MIT License
-
+@copyright Copyright (c) 2026 Gino Francesco Bogo. MIT License.
 @version 1.0.0
 """
 
@@ -256,3 +255,6 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+# -----------------------------------------------------------------------------
+# End of File
