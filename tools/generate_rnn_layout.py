@@ -2174,7 +2174,7 @@ if FLET_AVAILABLE:
             # Flip the button text BEFORE building nodes so it always updates,
             # even if a dense node fails to render.
             if hasattr(self, "add_dense_button") and self.add_dense_button is not None:
-                self.add_dense_button.text = "+ Output" if not self.dense_rows else "+ Hidden"
+                self.add_dense_button.content = "+ Output" if not self.dense_rows else "+ Hidden"
                 with contextlib.suppress(Exception):
                     self.add_dense_button.update()
             nodes = []
@@ -2391,7 +2391,7 @@ if FLET_AVAILABLE:
                 # Flip the button immediately so the user sees feedback even if
                 # node rendering below fails.
                 if hasattr(self, "add_dense_button") and self.add_dense_button is not None:
-                    self.add_dense_button.text = "+ Output" if not self.dense_rows else "+ Hidden"
+                    self.add_dense_button.content = "+ Output" if not self.dense_rows else "+ Hidden"
                     with contextlib.suppress(Exception):
                         self.add_dense_button.update()
                 self._safe_update()
