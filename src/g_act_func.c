@@ -29,6 +29,19 @@ typedef struct _af_batch_entry_t {
 // -----------------------------------------------------------------------------
 // SECTION: local helpers
 
+/**
+ * @brief LINEAR activation: y = z.
+ *
+ * Identity activation, mainly for input passthrough layers.
+ *
+ * @param[in]  args  Activation arguments (unused).
+ * @param[in]  z     Pre-activation buffer, n elements.
+ * @param[out] y     Output buffer, n elements.
+ * @param[out] dy_dz Derivative buffer, n elements.
+ * @param[in]  i     Neuron index within the buffers.
+ *
+ * @note Derivative dy/dz = 1.
+ */
 static inline void _af_linear_at(g_act_func_args_t args, const float *z, float *y, float *dy_dz, int i) {
     (void)args;
 
@@ -36,6 +49,19 @@ static inline void _af_linear_at(g_act_func_args_t args, const float *z, float *
     dy_dz[i] = 1.0f;
 }
 
+/**
+ * @brief TANH activation: y = tanh(z).
+ *
+ * Bounded hyperbolic tangent.
+ *
+ * @param[in]  args  Activation arguments (unused).
+ * @param[in]  z     Pre-activation buffer, n elements.
+ * @param[out] y     Output buffer, n elements.
+ * @param[out] dy_dz Derivative buffer, n elements.
+ * @param[in]  i     Neuron index within the buffers.
+ *
+ * @note Derivative dy/dz = 1 - y*y.
+ */
 static inline void _af_tanh_at(g_act_func_args_t args, const float *z, float *y, float *dy_dz, int i) {
     (void)args;
 
@@ -44,6 +70,19 @@ static inline void _af_tanh_at(g_act_func_args_t args, const float *z, float *y,
     dy_dz[i]      = 1.0f - (v * v);
 }
 
+/**
+ * @brief RELU activation: y = z > 0 ? z : 0.
+ *
+ * Rectified linear unit.
+ *
+ * @param[in]  args  Activation arguments (unused).
+ * @param[in]  z     Pre-activation buffer, n elements.
+ * @param[out] y     Output buffer, n elements.
+ * @param[out] dy_dz Derivative buffer, n elements.
+ * @param[in]  i     Neuron index within the buffers.
+ *
+ * @note Derivative dy/dz = z > 0 ? 1 : 0 (0 at z == 0).
+ */
 static inline void _af_relu_at(g_act_func_args_t args, const float *z, float *y, float *dy_dz, int i) {
     (void)args;
 
@@ -52,6 +91,19 @@ static inline void _af_relu_at(g_act_func_args_t args, const float *z, float *y,
     dy_dz[i]      = v > 0.0f ? 1.0f : 0.0f;
 }
 
+/**
+ * @brief LEAKY_RELU activation: y = z > 0 ? z : alpha*z.
+ *
+ * Slope alpha is read from args.ptr[0] (required by Create).
+ *
+ * @param[in]  args  Activation arguments (alpha read from ptr[0]).
+ * @param[in]  z     Pre-activation buffer, n elements.
+ * @param[out] y     Output buffer, n elements.
+ * @param[out] dy_dz Derivative buffer, n elements.
+ * @param[in]  i     Neuron index within the buffers.
+ *
+ * @note Derivative dy/dz = z > 0 ? 1 : alpha.
+ */
 static inline void _af_leaky_relu_at(g_act_func_args_t args, const float *z, float *y, float *dy_dz, int i) {
     const float alpha = args.ptr[0];
     const float v     = z[i];
@@ -60,6 +112,20 @@ static inline void _af_leaky_relu_at(g_act_func_args_t args, const float *z, flo
     dy_dz[i] = v > 0.0f ? 1.0f : alpha;
 }
 
+/**
+ * @brief PRELU activation: y = z > 0 ? z : beta*z.
+ *
+ * Per-neuron slope beta = args.ptr[i] (required by Create). Beta learned in
+ * g_layer Step_Backward for z <= 0.
+ *
+ * @param[in]  args  Activation arguments (per-neuron beta read from ptr[i]).
+ * @param[in]  z     Pre-activation buffer, n elements.
+ * @param[out] y     Output buffer, n elements.
+ * @param[out] dy_dz Derivative buffer, n elements.
+ * @param[in]  i     Neuron index within the buffers.
+ *
+ * @note Derivative dy/dz = z > 0 ? 1 : beta.
+ */
 static inline void _af_prelu_at(g_act_func_args_t args, const float *z, float *y, float *dy_dz, int i) {
     const float beta = args.ptr[i];
     const float v    = z[i];
@@ -68,6 +134,19 @@ static inline void _af_prelu_at(g_act_func_args_t args, const float *z, float *y
     dy_dz[i] = v > 0.0f ? 1.0f : beta;
 }
 
+/**
+ * @brief SWISH activation: y = z * sigma(z), sigma(z) = 1 / (1 + exp(-z)).
+ *
+ * Silu activation.
+ *
+ * @param[in]  args  Activation arguments (unused).
+ * @param[in]  z     Pre-activation buffer, n elements.
+ * @param[out] y     Output buffer, n elements.
+ * @param[out] dy_dz Derivative buffer, n elements.
+ * @param[in]  i     Neuron index within the buffers.
+ *
+ * @note Derivative dy/dz = y + sigma*(1 - y), equivalent to sigma + y*(1 - sigma).
+ */
 static inline void _af_swish_at(g_act_func_args_t args, const float *z, float *y, float *dy_dz, int i) {
     (void)args;
 
@@ -79,6 +158,19 @@ static inline void _af_swish_at(g_act_func_args_t args, const float *z, float *y
     dy_dz[i] = out + sigma * (1.0f - out);
 }
 
+/**
+ * @brief ELU activation: y = z > 0 ? z : alpha*(exp(z) - 1).
+ *
+ * Alpha is read from args.ptr[0] (required by Create).
+ *
+ * @param[in]  args  Activation arguments (alpha read from ptr[0]).
+ * @param[in]  z     Pre-activation buffer, n elements.
+ * @param[out] y     Output buffer, n elements.
+ * @param[out] dy_dz Derivative buffer, n elements.
+ * @param[in]  i     Neuron index within the buffers.
+ *
+ * @note Derivative dy/dz = z > 0 ? 1 : y + alpha.
+ */
 static inline void _af_elu_at(g_act_func_args_t args, const float *z, float *y, float *dy_dz, int i) {
     const float alpha = args.ptr[0];
     const float v     = z[i];
@@ -88,6 +180,20 @@ static inline void _af_elu_at(g_act_func_args_t args, const float *z, float *y, 
     dy_dz[i] = v > 0.0f ? 1.0f : out + alpha;
 }
 
+/**
+ * @brief SOFTPLUS activation: y = log(1 + exp(z)).
+ *
+ * Numerically stable branch form (expf only on non-positive args) so large
+ * |z| cannot overflow to inf/NaN.
+ *
+ * @param[in]  args  Activation arguments (unused).
+ * @param[in]  z     Pre-activation buffer, n elements.
+ * @param[out] y     Output buffer, n elements.
+ * @param[out] dy_dz Derivative buffer, n elements.
+ * @param[in]  i     Neuron index within the buffers.
+ *
+ * @note Derivative dy/dz = sigmoid(z), computed stably per branch.
+ */
 static inline void _af_softplus_at(g_act_func_args_t args, const float *z, float *y, float *dy_dz, int i) {
     (void)args;
 
@@ -108,6 +214,21 @@ static inline void _af_softplus_at(g_act_func_args_t args, const float *z, float
     }
 }
 
+/**
+ * @brief GELU activation (tanh approximation): y = 0.5*z*(1 + tanh(u)).
+ *
+ * u = sqrt(2/pi)*(z + 0.044715*z^3). args unused.
+ *
+ * @param[in]  args  Activation arguments (unused).
+ * @param[in]  z     Pre-activation buffer, n elements.
+ * @param[out] y     Output buffer, n elements.
+ * @param[out] dy_dz Derivative buffer, n elements.
+ * @param[in]  i     Neuron index within the buffers.
+ *
+ * @note Derivative dy/dz = 0.5*(1 + tanh(u)) + 0.5*z*(1 - tanh(u)^2)*u'(z),
+ *       with u'(z) = sqrt(2/pi)*(1 + 3*0.044715*z^2). |z| >= 10 short-circuits
+ *       to the saturated limits (z, 1) and (0, 0).
+ */
 static inline void _af_gelu_at(g_act_func_args_t args, const float *z, float *y, float *dy_dz, int i) {
     (void)args;
 
@@ -131,6 +252,20 @@ static inline void _af_gelu_at(g_act_func_args_t args, const float *z, float *y,
     }
 }
 
+/**
+ * @brief HARD_SWISH activation: y = z*clamp(z + 3, 0, 6)/6.
+ *
+ * args unused.
+ *
+ * @param[in]  args  Activation arguments (unused).
+ * @param[in]  z     Pre-activation buffer, n elements.
+ * @param[out] y     Output buffer, n elements.
+ * @param[out] dy_dz Derivative buffer, n elements.
+ * @param[in]  i     Neuron index within the buffers.
+ *
+ * @note Derivative dy/dz = 0 for z <= -3, (2*z + 3)/6 for -3 < z < 3 and 1
+ *       for z >= 3; at the two kinks the one-sided subgradient is selected.
+ */
 static inline void _af_hard_swish_at(g_act_func_args_t args, const float *z, float *y, float *dy_dz, int i) {
     (void)args;
 
@@ -149,6 +284,19 @@ static inline void _af_hard_swish_at(g_act_func_args_t args, const float *z, flo
     }
 }
 
+/**
+ * @brief SIGMOID activation: y = 1 / (1 + exp(-z)).
+ *
+ * Logistic activation, output in (0, 1).
+ *
+ * @param[in]  args  Activation arguments (unused).
+ * @param[in]  z     Pre-activation buffer, n elements.
+ * @param[out] y     Output buffer, n elements.
+ * @param[out] dy_dz Derivative buffer, n elements.
+ * @param[in]  i     Neuron index within the buffers.
+ *
+ * @note Derivative dy/dz = y*(1 - y).
+ */
 static inline void _af_sigmoid_at(g_act_func_args_t args, const float *z, float *y, float *dy_dz, int i) {
     (void)args;
 
@@ -158,6 +306,23 @@ static inline void _af_sigmoid_at(g_act_func_args_t args, const float *z, float 
     dy_dz[i] = v * (1.0f - v);
 }
 
+/**
+ * @brief SOFTMAX activation: y = exp(z - Z_max) / sum_exp.
+ *
+ * sum_exp (args.ptr[0]) and Z_max (args.ptr[1]); subtracting Z_max keeps expf
+ * arguments <= 0.
+ *
+ * @param[in]  args  Activation arguments (sum_exp read from ptr[0], Z_max from
+ *                   ptr[1]).
+ * @param[in]  z     Pre-activation buffer, n elements.
+ * @param[out] y     Output buffer, n elements.
+ * @param[out] dy_dz Derivative buffer, n elements.
+ * @param[in]  i     Neuron index within the buffers.
+ *
+ * @note Only the diagonal term y*(1-y) is stored in dy_dz. The exact softmax
+ *       Jacobian-vector product is applied in g_layer Step_Errors/Step_Backward,
+ *       which bypass dy_dz for SOFTMAX.
+ */
 static inline void _af_softmax_at(g_act_func_args_t args, const float *z, float *y, float *dy_dz, int i) {
     const float sum_exp = args.ptr[0];
     const float z_max   = args.ptr[1];
@@ -329,6 +494,14 @@ static g_act_func_batch_call_t _af_batch_for(g_act_func_alone_call_t alone) {
 // -----------------------------------------------------------------------------
 // SECTION: public API
 
+/**
+ * @brief Resolve an activation callback for the given type.
+ *
+ * @param[in] af_type Activation type enum value.
+ *
+ * @return Resolved per-neuron activation callback, or NULL for UNKNOWN / out
+ *         of range (no silent fallback).
+ */
 g_act_func_alone_call_t g_act_func_resolve(g_act_func_type_t af_type) {
     g_act_func_alone_call_t rvalue = NULL;
 
