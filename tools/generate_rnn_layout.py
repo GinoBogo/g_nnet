@@ -41,6 +41,7 @@ from libs.af import (
     recommend_loss,
 )
 from libs.codefmt import (
+    clang_format_text,
     write_outputs,
 )
 from libs.layout_io import (
@@ -2571,13 +2572,23 @@ if FLET_AVAILABLE:
                 return
             plan = params["plan"]
             header, source = render_files(plan)
-            # highlight in thread like CNN
+            # format and highlight in thread like CNN
             def _hl():
-                return (highlight_c_code(header, RNN_HEADER_NAME), highlight_c_code(source, RNN_SOURCE_NAME))
+                h_text = clang_format_text(header, RNN_HEADER_NAME)
+                c_text = clang_format_text(source, RNN_SOURCE_NAME)
+                return (
+                    highlight_c_code(h_text, RNN_HEADER_NAME),
+                    highlight_c_code(c_text, RNN_SOURCE_NAME),
+                )
             try:
                 h_spans, c_spans = await _asyncio.to_thread(_hl)
             except Exception:  # noqa: BLE001
-                h_spans, c_spans = highlight_c_code(header, RNN_HEADER_NAME), highlight_c_code(source, RNN_SOURCE_NAME)
+                h_text = clang_format_text(header, RNN_HEADER_NAME)
+                c_text = clang_format_text(source, RNN_SOURCE_NAME)
+                h_spans, c_spans = (
+                    highlight_c_code(h_text, RNN_HEADER_NAME),
+                    highlight_c_code(c_text, RNN_SOURCE_NAME),
+                )
             if revision != self._preview_revision:
                 return
             n_layers = len(plan["layers"])
@@ -2607,9 +2618,11 @@ if FLET_AVAILABLE:
                 self._safe_update(); return
             plan = params["plan"]
             header, source = render_files(plan)
+            h_text = clang_format_text(header, RNN_HEADER_NAME)
+            c_text = clang_format_text(source, RNN_SOURCE_NAME)
             self.network_view.content = render_rnn_network_flet(params)
-            self.h_view.spans = highlight_c_code(header, RNN_HEADER_NAME); self.h_view.value = None
-            self.c_view.spans = highlight_c_code(source, RNN_SOURCE_NAME); self.c_view.value = None
+            self.h_view.spans = highlight_c_code(h_text, RNN_HEADER_NAME); self.h_view.value = None
+            self.c_view.spans = highlight_c_code(c_text, RNN_SOURCE_NAME); self.c_view.value = None
             self.status_text.value = "✔ Ready."; self.status_text.color = ft.Colors.GREEN_400
             self._safe_update()
 
