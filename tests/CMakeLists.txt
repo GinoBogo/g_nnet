@@ -106,7 +106,7 @@ add_test(NAME test_g_rnn COMMAND test_g_rnn)
 # -----------------------------------------------------------------------------
 
 add_executable(
-    no_alloc_check
+    test_no_alloc
     "../src/g_act_func.c"
     "../src/g_cnn.c"
     "../src/g_container.c"
@@ -119,13 +119,13 @@ add_executable(
     "../src/g_pool.c"
     "../src/g_random.c"
     "../src/g_rnn.c"
-    "no_alloc_check.c"
+    "test_no_alloc.c"
 )
 
-target_link_libraries(no_alloc_check PRIVATE m)
+target_link_libraries(test_no_alloc PRIVATE m)
 target_link_options(
-    no_alloc_check
+    test_no_alloc
     PRIVATE "-Wl,--wrap=malloc" "-Wl,--wrap=calloc" "-Wl,--wrap=realloc" "-Wl,--wrap=free"
 )
 
-add_test(NAME no_alloc_check COMMAND no_alloc_check)
+add_test(NAME test_no_alloc COMMAND test_no_alloc)

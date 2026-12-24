@@ -241,14 +241,14 @@ static int grad_check(const char              *label,
     int     mismatches = 0;
 
     if (!fixture_build(&f, dims, L, acts, af_lens, 0.01f)) {
-        printf("FAIL grad_check(%s): fixture build\n", label);
+        CHECK(0, label);
         return 1;
     }
 
     fixture_attach(&f, &net);
 
     if (!net.Create(&net, &f.wrap)) {
-        printf("FAIL grad_check(%s): network Create\n", label);
+        CHECK(0, label);
         fixture_free(&f);
         return 1;
     }
@@ -329,9 +329,6 @@ static int grad_check(const char              *label,
             const float tol = 1e-2f + 1e-2f * fabsf(fd);
 
             if (fabsf(an - fd) > tol) {
-                if (mismatches < 5) {
-                    printf("  grad mismatch %s layer %d w[%d]: analytic=%f fd=%f\n", label, k, i, an, fd);
-                }
                 mismatches++;
             }
         }
@@ -351,7 +348,6 @@ static int grad_check(const char              *label,
     net.Destroy(&net);
     fixture_free(&f);
 
-    printf("%s grad_check(%s): %d mismatches\n", mismatches ? "FAIL" : "ok  ", label, mismatches);
     g_checks++;
     if (mismatches) {
         g_failures++;
@@ -1190,7 +1186,7 @@ static void test_cross_entropy_seed(void) {
     int                     af_lens[] = {1, 2};
 
     if (!fixture_build(&f, dims, L, acts, af_lens, 0.01f)) {
-        printf("FAIL test_cross_entropy_seed: fixture build\n");
+        CHECK(0, "test_cross_entropy_seed: fixture build");
         return;
     }
 
@@ -1285,18 +1281,14 @@ static void test_cross_entropy_gradient(void) {
     const float             target[] = {0.0f, 1.0f}; // normalized (sum == 1)
 
     if (!fixture_build(&f, dims, 2, acts, af_lens, 0.01f)) {
-        printf("FAIL ce_grad: fixture build\n");
-        g_checks++;
-        g_failures++;
+        CHECK(0, "ce_grad: fixture build");
         return;
     }
 
     fixture_attach(&f, &net);
 
     if (!net.Create(&net, &f.wrap)) {
-        printf("FAIL ce_grad: network Create\n");
-        g_checks++;
-        g_failures++;
+        CHECK(0, "ce_grad: network Create");
         fixture_free(&f);
         return;
     }
@@ -1359,9 +1351,6 @@ static void test_cross_entropy_gradient(void) {
             const float tol = 1e-2f + 1e-2f * fabsf(fd);
 
             if (fabsf(an[i] - fd) > tol) {
-                if (mismatches < 5) {
-                    printf("  ce grad mismatch layer %d w[%d]: analytic=%f fd=%f\n", k, i, an[i], fd);
-                }
                 mismatches++;
             }
         }
@@ -1593,7 +1582,7 @@ static void test_momentum_update(void) {
     int                     af_lens[] = {1, 2};
 
     if (!fixture_build(&f, dims, L, acts, af_lens, 0.01f)) {
-        printf("FAIL test_momentum_update: fixture build\n");
+        CHECK(0, "test_momentum_update: fixture build");
         return;
     }
 
@@ -1730,7 +1719,7 @@ static void test_lr_decay(void) {
     int                     af_lens[] = {1, 2};
 
     if (!fixture_build(&f, dims, L, acts, af_lens, 0.01f)) {
-        printf("FAIL test_lr_decay: fixture build\n");
+        CHECK(0, "test_lr_decay: fixture build");
         return;
     }
 
@@ -1783,7 +1772,7 @@ static void test_lr_no_base_preserves_lr(void) {
     int                     af_lens[] = {1, 2};
 
     if (!fixture_build(&f, dims, L, acts, af_lens, 0.01f)) {
-        printf("FAIL test_lr_no_base_preserves_lr: fixture build\n");
+        CHECK(0, "test_lr_no_base_preserves_lr: fixture build");
         return;
     }
 
@@ -1868,7 +1857,7 @@ static void test_hot_weight_update(void) {
     int                     af_lens[] = {1, 2};
 
     if (!fixture_build(&f, dims, L, acts, af_lens, 0.01f)) {
-        printf("FAIL test_hot_weight_update: fixture build\n");
+        CHECK(0, "test_hot_weight_update: fixture build");
         return;
     }
 
@@ -2362,7 +2351,7 @@ int main(void) {
     test_nan_inf_propagation();
     test_minimal_network();
 
-    printf("\n%d checks, %d failures\n", g_checks, g_failures);
+    printf("%d checks, %d failures\n", g_checks, g_failures);
 
     return g_failures ? 1 : 0;
 }

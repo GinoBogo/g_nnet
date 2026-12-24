@@ -39,24 +39,23 @@ static int g_failures = 0;
         }                                                         \
     } while (0)
 
-#define CHECK_NEAR(a, b, tol, msg)                                               \
-    do {                                                                         \
-        const float _a = (a);                                                    \
-        const float _b = (b);                                                    \
-        g_checks++;                                                              \
-        if (!(fabsf(_a - _b) <= (tol))) {                                        \
-            g_failures++;                                                        \
-            printf("FAIL [%s:%d] %s (got %g, expected %g)\n", __FILE__, __LINE__, \
-                   msg, (double)_a, (double)_b);                                 \
-        }                                                                        \
+#define CHECK_NEAR(a, b, tol, msg)                                \
+    do {                                                          \
+        const float _a = (a);                                     \
+        const float _b = (b);                                     \
+        g_checks++;                                               \
+        if (!(fabsf(_a - _b) <= (tol))) {                         \
+            g_failures++;                                         \
+            printf("FAIL [%s:%d] %s\n", __FILE__, __LINE__, msg); \
+        }                                                         \
     } while (0)
 
 // -----------------------------------------------------------------------------
 // Fixture
 
 typedef struct ElmanFixture {
-    int I, H, O, T;
-    int total;
+    int           I, H, O, T;
+    int           total;
     g_loss_type_t loss;
 
     float *W_ih, *b_h, *W_hh, *W_hy, *b_y;
@@ -77,17 +76,17 @@ static float *alloc_f(int n) {
     return calloc((size_t)(n > 0 ? n : 1), sizeof(float));
 }
 
-static int fixture_init(ElmanFixture    *f,
-                        int              I,
-                        int              H,
-                        int              O,
-                        int              T,
+static int fixture_init(ElmanFixture     *f,
+                        int               I,
+                        int               H,
+                        int               O,
+                        int               T,
                         g_act_func_type_t act_h,
                         g_act_func_type_t act_y,
-                        g_loss_type_t    loss,
-                        bool             with_velocity,
-                        bool             with_h_init,
-                        bool             with_de_dx) {
+                        g_loss_type_t     loss,
+                        bool              with_velocity,
+                        bool              with_h_init,
+                        bool              with_de_dx) {
     memset(f, 0, sizeof(*f));
 
     f->I     = I;
@@ -153,14 +152,10 @@ static int fixture_init(ElmanFixture    *f,
         }
     }
 
-    if ((f->W_ih == NULL) || (f->b_h == NULL) || (f->W_hh == NULL) ||
-        (f->W_hy == NULL) || (f->b_y == NULL) || (f->gW_ih == NULL) ||
-        (f->gb_h == NULL) || (f->gW_hh == NULL) || (f->gW_hy == NULL) ||
-        (f->gb_y == NULL) || (f->h_prev == NULL) || (f->x == NULL) ||
-        (f->a == NULL) || (f->h == NULL) || (f->dh_da == NULL) ||
-        (f->o == NULL) || (f->y == NULL) || (f->dy_do == NULL) ||
-        (f->de_dy == NULL) || (f->da == NULL) || (f->dh == NULL) ||
-        (f->targets == NULL) || (with_de_dx && (f->de_dx == NULL))) {
+    if ((f->W_ih == NULL) || (f->b_h == NULL) || (f->W_hh == NULL) || (f->W_hy == NULL) || (f->b_y == NULL) || (f->gW_ih == NULL) ||
+        (f->gb_h == NULL) || (f->gW_hh == NULL) || (f->gW_hy == NULL) || (f->gb_y == NULL) || (f->h_prev == NULL) || (f->x == NULL) ||
+        (f->a == NULL) || (f->h == NULL) || (f->dh_da == NULL) || (f->o == NULL) || (f->y == NULL) || (f->dy_do == NULL) ||
+        (f->de_dy == NULL) || (f->da == NULL) || (f->dh == NULL) || (f->targets == NULL) || (with_de_dx && (f->de_dx == NULL))) {
         return 0;
     }
 
@@ -270,7 +265,7 @@ static void fixture_free(ElmanFixture *f) {
 }
 
 static void fixture_load_flat(ElmanFixture *f, const float *w) {
-    int off = 0;
+    int       off  = 0;
     const int n_ih = f->H * f->I;
     const int n_hh = f->H * f->H;
     const int n_hy = f->O * f->H;
@@ -344,8 +339,7 @@ static void fixture_run_errors(ElmanFixture *f) {
 static void test_lifecycle_validation(void) {
     ElmanFixture f;
 
-    CHECK(fixture_init(&f, 2, 3, 2, 2, TANH, SIGMOID, LOSS_MSE, true, true, true),
-          "life: init base");
+    CHECK(fixture_init(&f, 2, 3, 2, 2, TANH, SIGMOID, LOSS_MSE, true, true, true), "life: init base");
     CHECK(f.net.Check(&f.net), "life: baseline Check");
     CHECK(f.net.Create(&f.net), "life: baseline Create");
     CHECK(f.net._is_safe, "life: safe after Create");
@@ -358,127 +352,108 @@ static void test_lifecycle_validation(void) {
     fixture_free(&f);
 
     // active_len bounds
-    CHECK(fixture_init(&f, 2, 2, 1, 2, TANH, LINEAR, LOSS_MSE, false, false, true),
-          "life: init active");
+    CHECK(fixture_init(&f, 2, 2, 1, 2, TANH, LINEAR, LOSS_MSE, false, false, true), "life: init active");
     f.net.active_len = 0;
     CHECK(!f.net.Create(&f.net), "life: active_len 0 rejected");
     CHECK(!f.net._is_safe && f.net.W_ih.ptr == NULL, "life: failed Create resets");
     fixture_free(&f);
 
-    CHECK(fixture_init(&f, 2, 2, 1, 2, TANH, LINEAR, LOSS_MSE, false, false, true),
-          "life: init active2");
+    CHECK(fixture_init(&f, 2, 2, 1, 2, TANH, LINEAR, LOSS_MSE, false, false, true), "life: init active2");
     f.net.active_len = 3;
     CHECK(!f.net.Create(&f.net), "life: active_len > seq_len rejected");
     fixture_free(&f);
 
-    CHECK(fixture_init(&f, 2, 2, 1, 2, TANH, LINEAR, LOSS_MSE, false, false, true),
-          "life: init dim");
+    CHECK(fixture_init(&f, 2, 2, 1, 2, TANH, LINEAR, LOSS_MSE, false, false, true), "life: init dim");
     f.net.in_size = 0;
     CHECK(!f.net.Create(&f.net), "life: zero dim rejected");
     fixture_free(&f);
 
-    CHECK(fixture_init(&f, 2, 2, 1, 2, TANH, LINEAR, LOSS_MSE, false, false, true),
-          "life: init buffers");
+    CHECK(fixture_init(&f, 2, 2, 1, 2, TANH, LINEAR, LOSS_MSE, false, false, true), "life: init buffers");
     f.net.x.ptr = NULL;
     CHECK(!f.net.Create(&f.net), "life: NULL x rejected");
     fixture_free(&f);
 
-    CHECK(fixture_init(&f, 2, 2, 1, 2, TANH, LINEAR, LOSS_MSE, false, false, true),
-          "life: init len");
+    CHECK(fixture_init(&f, 2, 2, 1, 2, TANH, LINEAR, LOSS_MSE, false, false, true), "life: init len");
     f.net.y.len += 1;
     CHECK(!f.net.Create(&f.net), "life: wrong y len rejected");
     fixture_free(&f);
 
     // de_dx is optional; when present its length must match and it must not overlap
-    CHECK(fixture_init(&f, 2, 2, 1, 2, TANH, LINEAR, LOSS_MSE, false, false, false),
-          "life: init no de_dx");
+    CHECK(fixture_init(&f, 2, 2, 1, 2, TANH, LINEAR, LOSS_MSE, false, false, false), "life: init no de_dx");
     CHECK(f.net.Create(&f.net), "life: de_dx NULL accepted");
     f.net.Destroy(&f.net);
     fixture_free(&f);
 
-    CHECK(fixture_init(&f, 2, 2, 1, 2, TANH, LINEAR, LOSS_MSE, false, false, true),
-          "life: init de_dx len");
+    CHECK(fixture_init(&f, 2, 2, 1, 2, TANH, LINEAR, LOSS_MSE, false, false, true), "life: init de_dx len");
     f.net.de_dx.len += 1;
     CHECK(!f.net.Create(&f.net), "life: wrong de_dx len rejected");
     fixture_free(&f);
 
-    CHECK(fixture_init(&f, 2, 2, 1, 2, TANH, LINEAR, LOSS_MSE, false, false, true),
-          "life: init de_dx overlap");
+    CHECK(fixture_init(&f, 2, 2, 1, 2, TANH, LINEAR, LOSS_MSE, false, false, true), "life: init de_dx overlap");
     f.net.de_dx.ptr = f.net.x.ptr;
     CHECK(!f.net.Create(&f.net), "life: de_dx overlapping x rejected");
     fixture_free(&f);
 
     // alias
-    CHECK(fixture_init(&f, 2, 2, 1, 2, TANH, LINEAR, LOSS_MSE, false, false, true),
-          "life: init alias");
+    CHECK(fixture_init(&f, 2, 2, 1, 2, TANH, LINEAR, LOSS_MSE, false, false, true), "life: init alias");
     f.net.h.ptr = f.net.a.ptr;
     f.net.h.len = f.net.a.len;
     CHECK(!f.net.Create(&f.net), "life: overlapping buffers rejected");
     fixture_free(&f);
 
     // activation rules
-    CHECK(fixture_init(&f, 2, 2, 1, 2, UNKNOWN, LINEAR, LOSS_MSE, false, false, true),
-          "life: init act");
+    CHECK(fixture_init(&f, 2, 2, 1, 2, UNKNOWN, LINEAR, LOSS_MSE, false, false, true), "life: init act");
     CHECK(!f.net.Create(&f.net), "life: UNKNOWN hidden activation rejected");
     fixture_free(&f);
 
-    CHECK(fixture_init(&f, 2, 2, 1, 2, PRELU, LINEAR, LOSS_MSE, false, false, true),
-          "life: init prelu");
+    CHECK(fixture_init(&f, 2, 2, 1, 2, PRELU, LINEAR, LOSS_MSE, false, false, true), "life: init prelu");
     f.net.act_h_args.ptr = f.af_y;
     f.net.act_h_args.len = 1;
     CHECK(!f.net.Create(&f.net), "life: PRELU rejected");
     fixture_free(&f);
 
-    CHECK(fixture_init(&f, 2, 2, 2, 2, TANH, SIGMOID, LOSS_MSE, false, false, true),
-          "life: init sm_h");
-    f.net.act_h_type = SOFTMAX;
+    CHECK(fixture_init(&f, 2, 2, 2, 2, TANH, SIGMOID, LOSS_MSE, false, false, true), "life: init sm_h");
+    f.net.act_h_type     = SOFTMAX;
     f.net.act_h_args.ptr = f.af_y;
     f.net.act_h_args.len = 2;
     CHECK(!f.net.Create(&f.net), "life: SOFTMAX hidden rejected");
     fixture_free(&f);
 
-    CHECK(fixture_init(&f, 2, 2, 1, 2, LEAKY_RELU, LINEAR, LOSS_MSE, false, false, true),
-          "life: init leaky");
+    CHECK(fixture_init(&f, 2, 2, 1, 2, LEAKY_RELU, LINEAR, LOSS_MSE, false, false, true), "life: init leaky");
     f.net.act_h_args.ptr = NULL;
     f.net.act_h_args.len = 0;
     CHECK(!f.net.Create(&f.net), "life: LEAKY_RELU hidden without args rejected");
     fixture_free(&f);
 
-    CHECK(fixture_init(&f, 2, 2, 2, 2, TANH, SOFTMAX, LOSS_MSE, false, false, true),
-          "life: init sm_y");
+    CHECK(fixture_init(&f, 2, 2, 2, 2, TANH, SOFTMAX, LOSS_MSE, false, false, true), "life: init sm_y");
     f.net.act_y_args.ptr = NULL;
     f.net.act_y_args.len = 0;
     CHECK(!f.net.Create(&f.net), "life: SOFTMAX output without scratch rejected");
     fixture_free(&f);
 
     // momentum / velocity
-    CHECK(fixture_init(&f, 2, 2, 1, 2, TANH, LINEAR, LOSS_MSE, false, false, true),
-          "life: init mom");
+    CHECK(fixture_init(&f, 2, 2, 1, 2, TANH, LINEAR, LOSS_MSE, false, false, true), "life: init mom");
     f.net.momentum = 0.9f;
     CHECK(!f.net.Create(&f.net), "life: momentum without velocity rejected");
     fixture_free(&f);
 
-    CHECK(fixture_init(&f, 2, 2, 1, 2, TANH, LINEAR, LOSS_MSE, true, false, true),
-          "life: init partial v");
+    CHECK(fixture_init(&f, 2, 2, 1, 2, TANH, LINEAR, LOSS_MSE, true, false, true), "life: init partial v");
     f.net.vb_h.ptr = NULL;
     CHECK(!f.net.Create(&f.net), "life: partial velocity rejected");
     fixture_free(&f);
 
     // numeric settings
-    CHECK(fixture_init(&f, 2, 2, 1, 2, TANH, LINEAR, LOSS_MSE, false, false, true),
-          "life: init num");
+    CHECK(fixture_init(&f, 2, 2, 1, 2, TANH, LINEAR, LOSS_MSE, false, false, true), "life: init num");
     f.net.lr = NAN;
     CHECK(!f.net.Create(&f.net), "life: NaN lr rejected");
     fixture_free(&f);
 
-    CHECK(fixture_init(&f, 2, 2, 1, 2, TANH, LINEAR, LOSS_MSE, false, false, true),
-          "life: init decay");
+    CHECK(fixture_init(&f, 2, 2, 1, 2, TANH, LINEAR, LOSS_MSE, false, false, true), "life: init decay");
     f.net.lr_decay = 1.5f;
     CHECK(!f.net.Create(&f.net), "life: lr_decay > 1 rejected");
     fixture_free(&f);
 
-    CHECK(fixture_init(&f, 2, 2, 1, 2, TANH, LINEAR, LOSS_MSE, false, false, true),
-          "life: init mom2");
+    CHECK(fixture_init(&f, 2, 2, 1, 2, TANH, LINEAR, LOSS_MSE, false, false, true), "life: init mom2");
     f.net.momentum = 1.0f;
     CHECK(!f.net.Create(&f.net), "life: momentum 1.0 rejected");
     fixture_free(&f);
@@ -491,10 +466,8 @@ static void test_seeded_init(void) {
     ElmanFixture a;
     ElmanFixture b;
 
-    CHECK(fixture_init(&a, 2, 3, 2, 2, TANH, SIGMOID, LOSS_MSE, true, true, true),
-          "init: fixture A");
-    CHECK(fixture_init(&b, 2, 3, 2, 2, TANH, SIGMOID, LOSS_MSE, true, true, true),
-          "init: fixture B");
+    CHECK(fixture_init(&a, 2, 3, 2, 2, TANH, SIGMOID, LOSS_MSE, true, true, true), "init: fixture A");
+    CHECK(fixture_init(&b, 2, 3, 2, 2, TANH, SIGMOID, LOSS_MSE, true, true, true), "init: fixture B");
 
     CHECK(a.net.Create(&a.net), "init: Create A");
     CHECK(b.net.Create(&b.net), "init: Create B");
@@ -533,8 +506,7 @@ static void test_seeded_init(void) {
     CHECK(memcmp(snap_ih, a.W_ih, sizeof(snap_ih)) == 0, "init: re-seed reproduces weights");
 
     b.net.Init_Weights_Seeded(&b.net, 0.25f, 5678u);
-    CHECK(memcmp(a.W_ih, b.W_ih, sizeof(float) * (size_t)(3 * 2)) != 0,
-          "init: different seed differs");
+    CHECK(memcmp(a.W_ih, b.W_ih, sizeof(float) * (size_t)(3 * 2)) != 0, "init: different seed differs");
 
     a.net.Destroy(&a.net);
     b.net.Destroy(&b.net);
@@ -545,8 +517,7 @@ static void test_seeded_init(void) {
 static void test_forward_hand_check(void) {
     ElmanFixture f;
 
-    CHECK(fixture_init(&f, 1, 1, 1, 2, LINEAR, LINEAR, LOSS_MSE, false, true, true),
-          "fwd: init");
+    CHECK(fixture_init(&f, 1, 1, 1, 2, LINEAR, LINEAR, LOSS_MSE, false, true, true), "fwd: init");
     CHECK(f.net.Create(&f.net), "fwd: Create");
 
     const float flat[5] = {2.0f, 0.5f, 3.0f, 4.0f, -1.0f};
@@ -604,8 +575,7 @@ static void test_forward_hand_check(void) {
     f.net.Destroy(&f.net);
     fixture_free(&f);
 
-    CHECK(fixture_init(&f, 1, 1, 1, 2, LINEAR, LINEAR, LOSS_MSE, false, false, true),
-          "fwd nullinit: init");
+    CHECK(fixture_init(&f, 1, 1, 1, 2, LINEAR, LINEAR, LOSS_MSE, false, false, true), "fwd nullinit: init");
     CHECK(f.net.Create(&f.net), "fwd nullinit: Create");
     CHECK(f.net.Set_Weights(&f.net, flat, 5), "fwd nullinit: Set_Weights");
     f.x[0] = 1.0f;
@@ -620,15 +590,13 @@ static void test_forward_hand_check(void) {
 static void test_softmax_forward(void) {
     ElmanFixture f;
 
-    CHECK(fixture_init(&f, 1, 1, 2, 1, TANH, SOFTMAX, LOSS_CROSS_ENTROPY,
-                       false, false, true),
-          "sm: init");
+    CHECK(fixture_init(&f, 1, 1, 2, 1, TANH, SOFTMAX, LOSS_CROSS_ENTROPY, false, false, true), "sm: init");
     CHECK(f.net.Create(&f.net), "sm: Create");
     f.net.Init_Weights_Seeded(&f.net, 0.0f, 99u);
 
-    f.x[0]          = 0.5f;
-    f.targets[0]    = 1.0f;
-    f.targets[1]    = 0.0f;
+    f.x[0]           = 0.5f;
+    f.targets[0]     = 1.0f;
+    f.targets[1]     = 0.0f;
     f.net.active_len = 1;
 
     f.net.Step_Forward(&f.net);
@@ -653,20 +621,19 @@ static void test_softmax_forward(void) {
 static void test_split_steps_and_order(void) {
     ElmanFixture f;
 
-    CHECK(fixture_init(&f, 1, 1, 1, 1, LINEAR, LINEAR, LOSS_MSE, false, false, true),
-          "split: init");
+    CHECK(fixture_init(&f, 1, 1, 1, 1, LINEAR, LINEAR, LOSS_MSE, false, false, true), "split: init");
     CHECK(f.net.Create(&f.net), "split: Create");
 
     // W_ih = W_hy = 1, x = 1, target = 2 => y = 1, de_dy = -2, de_dx = -2
     const float flat[5] = {1.0f, 0.0f, 0.0f, 1.0f, 0.0f};
     CHECK(f.net.Set_Weights(&f.net, flat, 5), "split: Set_Weights");
-    f.x[0]           = 1.0f;
-    f.targets[0]     = 2.0f;
-    f.net.lr         = 0.01f;
-    f.net.lr_base    = 0.02f;
-    f.net.lr_decay   = 0.5f;
+    f.x[0]              = 1.0f;
+    f.targets[0]        = 2.0f;
+    f.net.lr            = 0.01f;
+    f.net.lr_base       = 0.02f;
+    f.net.lr_decay      = 0.5f;
     f.net.lr_multiplier = 1.0f;
-    f.net.mse        = 0.0f;
+    f.net.mse           = 0.0f;
 
     float snap[5];
     float de_snap[1];
@@ -692,8 +659,7 @@ static void test_split_steps_and_order(void) {
     de_snap[0] = f.de_dy[0];
     f.net.Step_Errors(&f.net);
     CHECK(f.net._err_done && !f.net._adj_done, "split: errors set");
-    CHECK(memcmp(snap, f.W_ih, sizeof(float)) == 0 && f.W_hy[0] == snap[3],
-          "split: Errors does not update weights");
+    CHECK(memcmp(snap, f.W_ih, sizeof(float)) == 0 && f.W_hy[0] == snap[3], "split: Errors does not update weights");
     CHECK(f.de_dy[0] == de_snap[0], "split: Errors preserves de_dy");
     CHECK_NEAR(f.de_dx[0], -2.0f, 1e-6f, "split: de_dx = W_ih^T * da");
 
@@ -716,26 +682,25 @@ static void test_split_steps_and_order(void) {
     CHECK(f.net.samples_trained == 1, "lr: samples_trained 1");
 
     f.net.Step_Backward(&f.net);
-    CHECK(!f.net._fwd_done && !f.net._err_done && !f.net._adj_done,
-          "split: Backward clears flags");
+    CHECK(!f.net._fwd_done && !f.net._err_done && !f.net._adj_done, "split: Backward clears flags");
     CHECK(f.W_hy[0] != snap[3], "split: Backward applies update");
 
     f.net.Destroy(&f.net);
     fixture_free(&f);
 }
 
-static void test_grad_check_case(const char     *label,
-                                 int             I,
-                                 int             H,
-                                 int             O,
-                                 int             T,
+static void test_grad_check_case(const char       *label,
+                                 int               I,
+                                 int               H,
+                                 int               O,
+                                 int               T,
                                  g_act_func_type_t act_h,
                                  g_act_func_type_t act_y,
-                                 g_loss_type_t   loss,
-                                 const float    *x_in,
-                                 const float    *targets_in,
-                                 bool            with_h_init,
-                                 const float    *h_init_in) {
+                                 g_loss_type_t     loss,
+                                 const float      *x_in,
+                                 const float      *targets_in,
+                                 bool              with_h_init,
+                                 const float      *h_init_in) {
     ElmanFixture f;
 
     if (!fixture_init(&f, I, H, O, T, act_h, act_y, loss, false, with_h_init, true)) {
@@ -795,8 +760,6 @@ static void test_grad_check_case(const char     *label,
 
         if (!(diff <= tol)) {
             mismatches++;
-            printf("FAIL grad %s: param %d num=%g ana=%g diff=%g\n",
-                   label, p, (double)num, (double)ana, (double)diff);
         }
     }
 
@@ -816,33 +779,30 @@ static void test_gradients(void) {
     const float t_mse[2]  = {0.3f, -0.2f};
     const float h0_mse[2] = {0.2f, -0.1f};
 
-    test_grad_check_case("grad mse", 2, 2, 1, 2, TANH, LINEAR, LOSS_MSE,
-                         x_mse, t_mse, true, h0_mse);
+    test_grad_check_case("grad mse", 2, 2, 1, 2, TANH, LINEAR, LOSS_MSE, x_mse, t_mse, true, h0_mse);
 
     const float x_ce[2]  = {0.3f, -0.4f};
     const float t_ce[4]  = {1.0f, 0.0f, 0.0f, 1.0f};
     const float h0_ce[2] = {0.1f, 0.2f};
 
-    test_grad_check_case("grad ce softmax", 1, 2, 2, 2, TANH, SOFTMAX,
-                         LOSS_CROSS_ENTROPY, x_ce, t_ce, true, h0_ce);
+    test_grad_check_case("grad ce softmax", 1, 2, 2, 2, TANH, SOFTMAX, LOSS_CROSS_ENTROPY, x_ce, t_ce, true, h0_ce);
 
     const float x_tanh[4] = {0.2f, 0.1f, -0.3f, 0.4f};
     const float t_tanh[2] = {0.25f, -0.25f};
 
-    test_grad_check_case("grad tanh out", 2, 2, 1, 2, TANH, TANH, LOSS_MSE,
-                         x_tanh, t_tanh, false, NULL);
+    test_grad_check_case("grad tanh out", 2, 2, 1, 2, TANH, TANH, LOSS_MSE, x_tanh, t_tanh, false, NULL);
 }
 
-static void test_de_dx_finite_diff(const char     *label,
-                                   int             I,
-                                   int             H,
-                                   int             O,
-                                   int             T,
+static void test_de_dx_finite_diff(const char       *label,
+                                   int               I,
+                                   int               H,
+                                   int               O,
+                                   int               T,
                                    g_act_func_type_t act_h,
                                    g_act_func_type_t act_y,
-                                   g_loss_type_t   loss,
-                                   const float    *x_in,
-                                   const float    *targets_in) {
+                                   g_loss_type_t     loss,
+                                   const float      *x_in,
+                                   const float      *targets_in) {
     ElmanFixture f;
 
     if (!fixture_init(&f, I, H, O, T, act_h, act_y, loss, false, false, true)) {
@@ -859,7 +819,7 @@ static void test_de_dx_finite_diff(const char     *label,
     f.net.Step_Forward(&f.net);
     fixture_run_errors(&f);
 
-    const int n = T * I;
+    const int n        = T * I;
     float    *dx_saved = calloc((size_t)n, sizeof(float));
 
     CHECK(dx_saved != NULL, "dx: alloc");
@@ -886,8 +846,6 @@ static void test_de_dx_finite_diff(const char     *label,
 
         if (!(diff <= tol)) {
             mismatches++;
-            printf("FAIL dx %s: x[%d] num=%g ana=%g diff=%g\n",
-                   label, i, (double)num, (double)ana, (double)diff);
         }
     }
 
@@ -902,25 +860,22 @@ static void test_de_dx(void) {
     const float x_mse[4] = {0.25f, -0.5f, 0.75f, 0.1f};
     const float t_mse[2] = {0.3f, -0.2f};
 
-    test_de_dx_finite_diff("dx mse", 2, 2, 1, 2, TANH, LINEAR,
-                           LOSS_MSE, x_mse, t_mse);
+    test_de_dx_finite_diff("dx mse", 2, 2, 1, 2, TANH, LINEAR, LOSS_MSE, x_mse, t_mse);
 
     const float x_ce[2] = {0.3f, -0.4f};
     const float t_ce[4] = {1.0f, 0.0f, 0.0f, 1.0f};
 
-    test_de_dx_finite_diff("dx ce softmax", 1, 2, 2, 2, TANH, SOFTMAX,
-                           LOSS_CROSS_ENTROPY, x_ce, t_ce);
+    test_de_dx_finite_diff("dx ce softmax", 1, 2, 2, 2, TANH, SOFTMAX, LOSS_CROSS_ENTROPY, x_ce, t_ce);
 
     // de_dx NULL skips input-gradient computation without failing
     ElmanFixture f;
-    CHECK(fixture_init(&f, 2, 2, 1, 2, TANH, LINEAR, LOSS_MSE, false, false, false),
-          "dx null: init");
+    CHECK(fixture_init(&f, 2, 2, 1, 2, TANH, LINEAR, LOSS_MSE, false, false, false), "dx null: init");
     CHECK(f.net.Create(&f.net), "dx null: Create");
     f.net.Init_Weights_Seeded(&f.net, 0.0f, 9u);
-    f.x[0] = 0.3f;
-    f.x[1] = -0.2f;
-    f.x[2] = 0.5f;
-    f.x[3] = 0.1f;
+    f.x[0]       = 0.3f;
+    f.x[1]       = -0.2f;
+    f.x[2]       = 0.5f;
+    f.x[3]       = 0.1f;
     f.targets[0] = 0.4f;
     f.targets[1] = -0.3f;
     f.net.Step_Forward(&f.net);
@@ -934,8 +889,7 @@ static void test_de_dx(void) {
 static void test_training_smoke(void) {
     ElmanFixture f;
 
-    CHECK(fixture_init(&f, 1, 4, 1, 3, TANH, LINEAR, LOSS_MSE, false, false, true),
-          "smoke: init");
+    CHECK(fixture_init(&f, 1, 4, 1, 3, TANH, LINEAR, LOSS_MSE, false, false, true), "smoke: init");
     CHECK(f.net.Create(&f.net), "smoke: Create");
     f.net.Init_Weights_Seeded(&f.net, 0.0f, 2026u);
 
@@ -978,8 +932,7 @@ static void test_training_smoke(void) {
     fixture_free(&f);
 
     // Momentum path
-    CHECK(fixture_init(&f, 1, 4, 1, 3, TANH, LINEAR, LOSS_MSE, true, false, true),
-          "momentum: init");
+    CHECK(fixture_init(&f, 1, 4, 1, 3, TANH, LINEAR, LOSS_MSE, true, false, true), "momentum: init");
     CHECK(f.net.Create(&f.net), "momentum: Create");
     f.net.Init_Weights_Seeded(&f.net, 0.0f, 2026u);
 
@@ -1016,8 +969,7 @@ static void test_training_smoke(void) {
 static void test_weight_api(void) {
     ElmanFixture f;
 
-    CHECK(fixture_init(&f, 2, 2, 1, 2, TANH, LINEAR, LOSS_MSE, true, true, true),
-          "wapi: init");
+    CHECK(fixture_init(&f, 2, 2, 1, 2, TANH, LINEAR, LOSS_MSE, true, true, true), "wapi: init");
     CHECK(f.net.Create(&f.net), "wapi: Create");
     f.net.Init_Weights_Seeded(&f.net, 0.0f, 5u);
 
@@ -1043,8 +995,7 @@ static void test_weight_api(void) {
     CHECK(memcmp(f.W_hy, src + 10, sizeof(float) * 2) == 0, "wapi: W_hy set");
     CHECK(memcmp(f.b_y, src + 12, sizeof(float) * 1) == 0, "wapi: b_y set");
 
-    CHECK((f.vW_ih[0] == 0.0f) && (f.vb_h[0] == 0.0f) && (f.vW_hh[0] == 0.0f) &&
-              (f.vW_hy[0] == 0.0f) && (f.vb_y[0] == 0.0f),
+    CHECK((f.vW_ih[0] == 0.0f) && (f.vb_h[0] == 0.0f) && (f.vW_hh[0] == 0.0f) && (f.vW_hy[0] == 0.0f) && (f.vb_y[0] == 0.0f),
           "wapi: velocities cleared on Set");
 
     CHECK(f.net.Get_Weights(&f.net, dst, total), "wapi: Get_Weights");
@@ -1070,8 +1021,7 @@ static void test_weight_api(void) {
     CHECK(memcmp(f.W_hh, snap + 6, sizeof(float) * 4) == 0, "wapi: W_hh unchanged");
     CHECK(memcmp(f.W_hy, snap + 10, sizeof(float) * 2) == 0, "wapi: W_hy unchanged");
     CHECK(memcmp(f.b_y, snap + 12, sizeof(float) * 1) == 0, "wapi: b_y unchanged");
-    CHECK((f.vW_ih[0] == 0.25f) && (f.vb_h[0] == 0.25f) && (f.vW_hh[0] == 0.25f) &&
-              (f.vW_hy[0] == 0.25f) && (f.vb_y[0] == 0.25f),
+    CHECK((f.vW_ih[0] == 0.25f) && (f.vb_h[0] == 0.25f) && (f.vW_hh[0] == 0.25f) && (f.vW_hy[0] == 0.25f) && (f.vb_y[0] == 0.25f),
           "wapi: velocities unchanged on failure");
     src[total - 1] = 0.0625f * (float)total;
 
@@ -1080,8 +1030,7 @@ static void test_weight_api(void) {
 
     CHECK(!f.net.Set_Weights(&f.net, src, total), "wapi: set rejected mid-sample");
     CHECK(memcmp(f.W_ih, snap, sizeof(float) * 4) == 0, "wapi: W_ih unchanged mid-sample");
-    CHECK((f.vW_ih[0] == 0.25f) && (f.vb_h[0] == 0.25f) && (f.vW_hh[0] == 0.25f) &&
-              (f.vW_hy[0] == 0.25f) && (f.vb_y[0] == 0.25f),
+    CHECK((f.vW_ih[0] == 0.25f) && (f.vb_h[0] == 0.25f) && (f.vW_hh[0] == 0.25f) && (f.vW_hy[0] == 0.25f) && (f.vb_y[0] == 0.25f),
           "wapi: velocities unchanged mid-sample");
 
     CHECK(f.net.Get_Weights(&f.net, dst, total), "wapi: get allowed mid-sample");

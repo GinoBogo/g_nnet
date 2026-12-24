@@ -39,24 +39,23 @@ static int g_failures = 0;
         }                                                         \
     } while (0)
 
-#define CHECK_NEAR(a, b, tol, msg)                                               \
-    do {                                                                         \
-        const float _a = (a);                                                    \
-        const float _b = (b);                                                    \
-        g_checks++;                                                              \
-        if (!(fabsf(_a - _b) <= (tol))) {                                        \
-            g_failures++;                                                        \
-            printf("FAIL [%s:%d] %s (got %g, expected %g)\n", __FILE__, __LINE__, \
-                   msg, (double)_a, (double)_b);                                 \
-        }                                                                        \
+#define CHECK_NEAR(a, b, tol, msg)                                \
+    do {                                                          \
+        const float _a = (a);                                     \
+        const float _b = (b);                                     \
+        g_checks++;                                               \
+        if (!(fabsf(_a - _b) <= (tol))) {                         \
+            g_failures++;                                         \
+            printf("FAIL [%s:%d] %s\n", __FILE__, __LINE__, msg); \
+        }                                                         \
     } while (0)
 
 // -----------------------------------------------------------------------------
 // Layer and composite fixtures
 
-#define MAX_LAYERS   2
-#define MAX_DENSE_P  8
-#define MAX_WEIGHTS  256
+#define MAX_LAYERS  2
+#define MAX_DENSE_P 8
+#define MAX_WEIGHTS 256
 
 typedef struct LayerFixture {
     int I, H, O, T;
@@ -125,15 +124,8 @@ static bool all_finite_buf(const float *p, int n) {
     return rvalue;
 }
 
-static bool layer_fixture_prepare(LayerFixture    *lf,
-                                  g_elman_t        *net,
-                                  int               I,
-                                  int               H,
-                                  int               O,
-                                  int               T,
-                                  g_act_func_type_t act_h,
-                                  g_act_func_type_t act_y,
-                                  bool              with_velocity) {
+static bool layer_fixture_prepare(
+    LayerFixture *lf, g_elman_t *net, int I, int H, int O, int T, g_act_func_type_t act_h, g_act_func_type_t act_y, bool with_velocity) {
     memset(lf, 0, sizeof(*lf));
 
     lf->I = I;
@@ -151,8 +143,8 @@ static bool layer_fixture_prepare(LayerFixture    *lf,
     lf->af_h_len = ((act_h == LEAKY_RELU) || (act_h == ELU)) ? 1 : 0;
     lf->af_y_len = ((act_y == SOFTMAX) ? 2 : (((act_y == LEAKY_RELU) || (act_y == ELU)) ? 1 : 0));
 
-    int n = (2 * n_w) + (with_velocity ? n_w : 0) + H + (T * I) + (3 * T * H) + (4 * T * O) +
-            (T * I) + (2 * H) + lf->af_h_len + lf->af_y_len;
+    int n =
+        (2 * n_w) + (with_velocity ? n_w : 0) + H + (T * I) + (3 * T * H) + (4 * T * O) + (T * I) + (2 * H) + lf->af_h_len + lf->af_y_len;
 
     lf->pool = calloc((size_t)(n > 0 ? n : 1), sizeof(float));
 
@@ -162,10 +154,10 @@ static bool layer_fixture_prepare(LayerFixture    *lf,
 
     float *cur = lf->pool;
 
-#define LF_TAKE(field, count)        \
-    do {                             \
-        lf->field = cur;             \
-        cur += (count);              \
+#define LF_TAKE(field, count) \
+    do {                      \
+        lf->field = cur;      \
+        cur += (count);       \
     } while (0)
 
     LF_TAKE(W_ih, n_ih);
@@ -220,11 +212,11 @@ static bool layer_fixture_prepare(LayerFixture    *lf,
 
     g_elman_vtable(net);
 
-    net->in_size    = I;
+    net->in_size     = I;
     net->hidden_size = H;
-    net->out_size   = O;
-    net->seq_len    = T;
-    net->active_len = T;
+    net->out_size    = O;
+    net->seq_len     = T;
+    net->active_len  = T;
 
     net->act_h_type = act_h;
     net->act_y_type = act_y;
@@ -316,21 +308,21 @@ static float *rnn_fixture_take(float **cur, int count) {
     return p;
 }
 
-static bool rnn_fixture_setup(RnnFixture        *f,
-                              int                layers_len,
-                              int                I,
-                              int                H,
-                              int                O,
-                              int                T,
-                              g_act_func_type_t  act_h,
-                              g_act_func_type_t  act_y,
-                              g_loss_type_t      loss,
-                              bool               with_velocity,
-                              bool               dense,
-                              int                P0,
-                              int                P1,
-                              g_act_func_type_t  dense_af,
-                              g_loss_type_t      dense_loss) {
+static bool rnn_fixture_setup(RnnFixture       *f,
+                              int               layers_len,
+                              int               I,
+                              int               H,
+                              int               O,
+                              int               T,
+                              g_act_func_type_t act_h,
+                              g_act_func_type_t act_y,
+                              g_loss_type_t     loss,
+                              bool              with_velocity,
+                              bool              dense,
+                              int               P0,
+                              int               P1,
+                              g_act_func_type_t dense_af,
+                              g_loss_type_t     dense_loss) {
     memset(f, 0, sizeof(*f));
 
     if ((layers_len < 1) || (layers_len > MAX_LAYERS)) {
@@ -354,10 +346,10 @@ static bool rnn_fixture_setup(RnnFixture        *f,
 
     // Zero-copy chaining before layer creation (views are fixed by Create).
     for (int k = 1; k < layers_len; ++k) {
-        f->layers[k].x              = f->layers[k - 1].y;
-        f->lf[k].x                  = f->layers[k - 1].y.ptr;
-        f->layers[k].de_dx          = f->layers[k - 1].de_dy;
-        f->lf[k].de_dx              = f->layers[k - 1].de_dy.ptr;
+        f->layers[k].x     = f->layers[k - 1].y;
+        f->lf[k].x         = f->layers[k - 1].y.ptr;
+        f->layers[k].de_dx = f->layers[k - 1].de_dy;
+        f->lf[k].de_dx     = f->layers[k - 1].de_dy.ptr;
     }
 
     for (int k = 0; k < layers_len; ++k) {
@@ -412,35 +404,35 @@ static bool rnn_fixture_setup(RnnFixture        *f,
 
         g_elman_t *last = &f->layers[layers_len - 1];
 
-        f->pages[0].l_id = 0;
-        f->pages[0].x    = (f_vector_t){last->y.ptr, N};
-        f->pages[0].w    = (f_matrix_t){p0_w, P0, N + 1};
-        f->pages[0].z    = (f_vector_t){p0_z, P0};
-        f->pages[0].y    = (f_vector_t){p0_y, P0};
-        f->pages[0].dy_dz = (f_vector_t){p0_dz, P0};
-        f->pages[0].de_dy = (f_vector_t){p0_ed, P0};
+        f->pages[0].l_id     = 0;
+        f->pages[0].x        = (f_vector_t){last->y.ptr, N};
+        f->pages[0].w        = (f_matrix_t){p0_w, P0, N + 1};
+        f->pages[0].z        = (f_vector_t){p0_z, P0};
+        f->pages[0].y        = (f_vector_t){p0_y, P0};
+        f->pages[0].dy_dz    = (f_vector_t){p0_dz, P0};
+        f->pages[0].de_dy    = (f_vector_t){p0_ed, P0};
         f->pages[0].velocity = (f_matrix_t){p0_v, P0, N + 1};
-        f->pages[0].lr        = 0.01f;
-        f->pages[0].lr_base   = 0.01f;
-        f->pages[0].mse       = 0.0f;
-        f->pages[0].momentum  = 0.0f;
-        f->pages[0].af_type   = TANH;
-        f->pages[0].af_args   = (g_act_func_args_t){NULL, 0};
+        f->pages[0].lr       = 0.01f;
+        f->pages[0].lr_base  = 0.01f;
+        f->pages[0].mse      = 0.0f;
+        f->pages[0].momentum = 0.0f;
+        f->pages[0].af_type  = TANH;
+        f->pages[0].af_args  = (g_act_func_args_t){NULL, 0};
 
-        f->pages[1].l_id = 1;
-        f->pages[1].x    = (f_vector_t){f->pages[0].y.ptr, P0};
-        f->pages[1].w    = (f_matrix_t){p1_w, P1, P0 + 1};
-        f->pages[1].z    = (f_vector_t){p1_z, P1};
-        f->pages[1].y    = (f_vector_t){p1_y, P1};
-        f->pages[1].dy_dz = (f_vector_t){p1_dz, P1};
-        f->pages[1].de_dy = (f_vector_t){p1_ed, P1};
+        f->pages[1].l_id     = 1;
+        f->pages[1].x        = (f_vector_t){f->pages[0].y.ptr, P0};
+        f->pages[1].w        = (f_matrix_t){p1_w, P1, P0 + 1};
+        f->pages[1].z        = (f_vector_t){p1_z, P1};
+        f->pages[1].y        = (f_vector_t){p1_y, P1};
+        f->pages[1].dy_dz    = (f_vector_t){p1_dz, P1};
+        f->pages[1].de_dy    = (f_vector_t){p1_ed, P1};
         f->pages[1].velocity = (f_matrix_t){p1_v, P1, P0 + 1};
-        f->pages[1].lr        = 0.01f;
-        f->pages[1].lr_base   = 0.01f;
-        f->pages[1].mse       = 0.0f;
-        f->pages[1].momentum  = 0.0f;
-        f->pages[1].af_type   = dense_af;
-        f->pages[1].af_args   = (g_act_func_args_t){(af_len > 0) ? p1_af : NULL, af_len};
+        f->pages[1].lr       = 0.01f;
+        f->pages[1].lr_base  = 0.01f;
+        f->pages[1].mse      = 0.0f;
+        f->pages[1].momentum = 0.0f;
+        f->pages[1].af_type  = dense_af;
+        f->pages[1].af_args  = (g_act_func_args_t){(af_len > 0) ? p1_af : NULL, af_len};
 
         f->dense_desc[0] = (g_neurons_t){f->dense_neurons0, P0};
         f->dense_desc[1] = (g_neurons_t){f->dense_neurons1, P1};
@@ -513,9 +505,9 @@ static void rnn_load_flat_layers(RnnFixture *f, const float *w) {
 static float rnn_fixture_loss(RnnFixture *f, const f_vector_t *targets) {
     f->rnn.Step_Forward(&f->rnn);
 
-    const float      *out = NULL;
-    int               n   = 0;
-    g_loss_type_t     lt  = LOSS_MSE;
+    const float  *out = NULL;
+    int           n   = 0;
+    g_loss_type_t lt  = LOSS_MSE;
 
     if (f->dense) {
         out = f->pages[1].y.ptr;
@@ -523,9 +515,9 @@ static float rnn_fixture_loss(RnnFixture *f, const f_vector_t *targets) {
         lt  = f->rnn.dense.loss_type;
     } else {
         const g_elman_t *last = &f->layers[f->layers_len - 1];
-        out = last->y.ptr;
-        n   = f->rnn.active_len * last->out_size;
-        lt  = f->rnn.loss_type;
+        out                   = last->y.ptr;
+        n                     = f->rnn.active_len * last->out_size;
+        lt                    = f->rnn.loss_type;
     }
 
     float loss = 0.0f;
@@ -556,8 +548,7 @@ static void test_lifecycle_validation(void) {
     RnnFixture f;
 
     // valid baseline, Destroy resets runner but keeps caller layers intact
-    CHECK(rnn_fixture_setup(&f, 1, 2, 2, 1, 2, TANH, LINEAR, LOSS_MSE, false, false, 0, 0, LINEAR, LOSS_MSE),
-          "life: setup baseline");
+    CHECK(rnn_fixture_setup(&f, 1, 2, 2, 1, 2, TANH, LINEAR, LOSS_MSE, false, false, 0, 0, LINEAR, LOSS_MSE), "life: setup baseline");
     CHECK(f.rnn.Check(&f.rnn, f.layers, f.layers_len, NULL), "life: baseline Check");
     CHECK(rnn_fixture_create(&f), "life: baseline Create");
     CHECK(f.rnn._is_safe, "life: safe after Create");
@@ -569,32 +560,28 @@ static void test_lifecycle_validation(void) {
     rnn_fixture_free(&f);
 
     // layers_len == 0
-    CHECK(rnn_fixture_setup(&f, 1, 2, 2, 1, 2, TANH, LINEAR, LOSS_MSE, false, false, 0, 0, LINEAR, LOSS_MSE),
-          "life: setup zero layers");
+    CHECK(rnn_fixture_setup(&f, 1, 2, 2, 1, 2, TANH, LINEAR, LOSS_MSE, false, false, 0, 0, LINEAR, LOSS_MSE), "life: setup zero layers");
     CHECK(!f.rnn.Check(&f.rnn, f.layers, 0, NULL), "life: zero layers Check rejected");
     CHECK(!f.rnn.Create(&f.rnn, f.layers, 0, NULL), "life: zero layers Create rejected");
     CHECK(!f.rnn._is_safe, "life: zero layers not safe");
     rnn_fixture_free(&f);
 
     // unsafe layer
-    CHECK(rnn_fixture_setup(&f, 1, 2, 2, 1, 2, TANH, LINEAR, LOSS_MSE, false, false, 0, 0, LINEAR, LOSS_MSE),
-          "life: setup unsafe layer");
+    CHECK(rnn_fixture_setup(&f, 1, 2, 2, 1, 2, TANH, LINEAR, LOSS_MSE, false, false, 0, 0, LINEAR, LOSS_MSE), "life: setup unsafe layer");
     f.layers[0].Destroy(&f.layers[0]);
     CHECK(!f.rnn.Check(&f.rnn, f.layers, f.layers_len, NULL), "life: unsafe layer Check rejected");
     CHECK(!rnn_fixture_create(&f), "life: unsafe layer Create rejected");
     rnn_fixture_free(&f);
 
     // invalid RNN-only loss
-    CHECK(rnn_fixture_setup(&f, 1, 2, 2, 1, 2, TANH, LINEAR, LOSS_MSE, false, false, 0, 0, LINEAR, LOSS_MSE),
-          "life: setup bad loss");
+    CHECK(rnn_fixture_setup(&f, 1, 2, 2, 1, 2, TANH, LINEAR, LOSS_MSE, false, false, 0, 0, LINEAR, LOSS_MSE), "life: setup bad loss");
     f.rnn.loss_type = (g_loss_type_t)99;
     CHECK(!f.rnn.Check(&f.rnn, f.layers, f.layers_len, NULL), "life: unknown loss rejected");
     CHECK(!rnn_fixture_create(&f), "life: unknown loss Create rejected");
     rnn_fixture_free(&f);
 
     // active_len bounds
-    CHECK(rnn_fixture_setup(&f, 1, 2, 2, 1, 2, TANH, LINEAR, LOSS_MSE, false, false, 0, 0, LINEAR, LOSS_MSE),
-          "life: setup active bounds");
+    CHECK(rnn_fixture_setup(&f, 1, 2, 2, 1, 2, TANH, LINEAR, LOSS_MSE, false, false, 0, 0, LINEAR, LOSS_MSE), "life: setup active bounds");
     f.rnn.active_len = 0;
     CHECK(!f.rnn.Check(&f.rnn, f.layers, f.layers_len, NULL), "life: active_len 0 rejected");
     CHECK(!rnn_fixture_create(&f), "life: active_len 0 Create rejected");
@@ -603,16 +590,14 @@ static void test_lifecycle_validation(void) {
     rnn_fixture_free(&f);
 
     // mismatched seq_len
-    CHECK(rnn_fixture_setup(&f, 2, 2, 2, 2, 2, TANH, LINEAR, LOSS_MSE, false, false, 0, 0, LINEAR, LOSS_MSE),
-          "life: setup seq mismatch");
+    CHECK(rnn_fixture_setup(&f, 2, 2, 2, 2, 2, TANH, LINEAR, LOSS_MSE, false, false, 0, 0, LINEAR, LOSS_MSE), "life: setup seq mismatch");
     f.layers[1].seq_len = 3;
     CHECK(!f.rnn.Check(&f.rnn, f.layers, f.layers_len, NULL), "life: seq_len mismatch rejected");
     CHECK(!rnn_fixture_create(&f), "life: seq_len mismatch Create rejected");
     rnn_fixture_free(&f);
 
     // mismatched layer widths
-    CHECK(rnn_fixture_setup(&f, 2, 2, 2, 2, 2, TANH, LINEAR, LOSS_MSE, false, false, 0, 0, LINEAR, LOSS_MSE),
-          "life: setup width mismatch");
+    CHECK(rnn_fixture_setup(&f, 2, 2, 2, 2, 2, TANH, LINEAR, LOSS_MSE, false, false, 0, 0, LINEAR, LOSS_MSE), "life: setup width mismatch");
     f.layers[1].in_size = 3;
     CHECK(!f.rnn.Check(&f.rnn, f.layers, f.layers_len, NULL), "life: width mismatch rejected");
     rnn_fixture_free(&f);
@@ -642,8 +627,7 @@ static void test_lifecycle_validation(void) {
     rnn_fixture_free(&f);
 
     // dense mode requires active_len == seq_len
-    CHECK(rnn_fixture_setup(&f, 1, 2, 2, 1, 2, TANH, LINEAR, LOSS_MSE, false, true, 3, 2, LINEAR, LOSS_MSE),
-          "life: setup dense active");
+    CHECK(rnn_fixture_setup(&f, 1, 2, 2, 1, 2, TANH, LINEAR, LOSS_MSE, false, true, 3, 2, LINEAR, LOSS_MSE), "life: setup dense active");
     f.rnn.active_len = 1;
     CHECK(!f.rnn.Check(&f.rnn, f.layers, f.layers_len, &f.pages_wrap), "life: dense active_len < seq_len rejected");
     CHECK(!rnn_fixture_create(&f), "life: dense short active_len Create rejected");
@@ -658,16 +642,14 @@ static void test_lifecycle_validation(void) {
     rnn_fixture_free(&f);
 
     // invalid dense page count
-    CHECK(rnn_fixture_setup(&f, 1, 2, 2, 2, 2, TANH, LINEAR, LOSS_MSE, false, true, 3, 2, LINEAR, LOSS_MSE),
-          "life: setup bad dense pages");
+    CHECK(rnn_fixture_setup(&f, 1, 2, 2, 2, 2, TANH, LINEAR, LOSS_MSE, false, true, 3, 2, LINEAR, LOSS_MSE), "life: setup bad dense pages");
     f.pages_wrap.len = 1;
     CHECK(!f.rnn.Check(&f.rnn, f.layers, f.layers_len, &f.pages_wrap), "life: one dense page rejected");
     CHECK(!rnn_fixture_create(&f), "life: one dense page Create rejected");
     rnn_fixture_free(&f);
 
     // missing dense flattened-input alias
-    CHECK(rnn_fixture_setup(&f, 1, 2, 2, 2, 2, TANH, LINEAR, LOSS_MSE, false, true, 3, 2, LINEAR, LOSS_MSE),
-          "life: setup dense alias");
+    CHECK(rnn_fixture_setup(&f, 1, 2, 2, 2, 2, TANH, LINEAR, LOSS_MSE, false, true, 3, 2, LINEAR, LOSS_MSE), "life: setup dense alias");
     f.pages[0].x = f.layers[0].x;
     CHECK(!f.rnn.Check(&f.rnn, f.layers, f.layers_len, &f.pages_wrap), "life: dense x/y alias rejected");
     CHECK(!rnn_fixture_create(&f), "life: dense x/y alias Create rejected");
@@ -677,22 +659,12 @@ static void test_lifecycle_validation(void) {
     CHECK(1, "life: vtable NULL tolerated");
 }
 
-static void determinism_case(const char *label,
-                             int         layers_len,
-                             bool        dense,
-                             int         I,
-                             int         H,
-                             int         O,
-                             int         T,
-                             int         P0,
-                             int         P1) {
+static void determinism_case(const char *label, int layers_len, bool dense, int I, int H, int O, int T, int P0, int P1) {
     RnnFixture a;
     RnnFixture b;
 
-    CHECK(rnn_fixture_setup(&a, layers_len, I, H, O, T, TANH, SIGMOID, LOSS_MSE, false, dense, P0, P1, SIGMOID, LOSS_MSE),
-          label);
-    CHECK(rnn_fixture_setup(&b, layers_len, I, H, O, T, TANH, SIGMOID, LOSS_MSE, false, dense, P0, P1, SIGMOID, LOSS_MSE),
-          label);
+    CHECK(rnn_fixture_setup(&a, layers_len, I, H, O, T, TANH, SIGMOID, LOSS_MSE, false, dense, P0, P1, SIGMOID, LOSS_MSE), label);
+    CHECK(rnn_fixture_setup(&b, layers_len, I, H, O, T, TANH, SIGMOID, LOSS_MSE, false, dense, P0, P1, SIGMOID, LOSS_MSE), label);
     CHECK(rnn_fixture_create(&a), label);
     CHECK(rnn_fixture_create(&b), label);
 
@@ -738,19 +710,18 @@ static void test_seeded_init(void) {
 static void test_order_lr_and_active_sync(void) {
     RnnFixture f;
 
-    CHECK(rnn_fixture_setup(&f, 1, 1, 1, 1, 1, LINEAR, LINEAR, LOSS_MSE, false, false, 0, 0, LINEAR, LOSS_MSE),
-          "order: setup");
+    CHECK(rnn_fixture_setup(&f, 1, 1, 1, 1, 1, LINEAR, LINEAR, LOSS_MSE, false, false, 0, 0, LINEAR, LOSS_MSE), "order: setup");
     CHECK(rnn_fixture_create(&f), "order: Create");
 
     const float flat[5] = {1.0f, 0.0f, 0.0f, 1.0f, 0.0f};
     CHECK(f.layers[0].Set_Weights(&f.layers[0], flat, 5), "order: Set_Weights");
-    f.lf[0].x[0]        = 1.0f;
-    f.targets[0]        = 2.0f;
-    f.layers[0].lr      = 0.01f;
-    f.layers[0].lr_base = 0.02f;
-    f.layers[0].lr_decay = 0.5f;
+    f.lf[0].x[0]              = 1.0f;
+    f.targets[0]              = 2.0f;
+    f.layers[0].lr            = 0.01f;
+    f.layers[0].lr_base       = 0.02f;
+    f.layers[0].lr_decay      = 0.5f;
     f.layers[0].lr_multiplier = 1.0f;
-    f.layers[0].mse     = 0.0f;
+    f.layers[0].mse           = 0.0f;
 
     f_vector_t tgt = {f.targets, 1};
 
@@ -789,15 +760,13 @@ static void test_order_lr_and_active_sync(void) {
 
     f.rnn.Step_Backward(&f.rnn);
     CHECK(!f.rnn._fwd_done && !f.rnn._err_done && !f.rnn._adj_done, "order: composite flags cleared");
-    CHECK(!f.layers[0]._fwd_done && !f.layers[0]._err_done && !f.layers[0]._adj_done,
-          "order: layer flags cleared");
+    CHECK(!f.layers[0]._fwd_done && !f.layers[0]._err_done && !f.layers[0]._adj_done, "order: layer flags cleared");
     CHECK_NEAR(f.lf[0].b_y[0], 0.041f, 1e-5f, "order: b_y updated");
     CHECK_NEAR(f.lf[0].W_hy[0], 1.041f, 1e-5f, "order: W_hy updated");
     rnn_fixture_free(&f);
 
     // active_len is copied into every layer at Step_Forward
-    CHECK(rnn_fixture_setup(&f, 1, 1, 1, 1, 3, TANH, LINEAR, LOSS_MSE, false, false, 0, 0, LINEAR, LOSS_MSE),
-          "active: setup");
+    CHECK(rnn_fixture_setup(&f, 1, 1, 1, 1, 3, TANH, LINEAR, LOSS_MSE, false, false, 0, 0, LINEAR, LOSS_MSE), "active: setup");
     f.rnn.active_len = 2;
     CHECK(rnn_fixture_create(&f), "active: Create");
     CHECK(f.layers[0].active_len == 3, "active: layer initially seq_len");
@@ -809,8 +778,7 @@ static void test_order_lr_and_active_sync(void) {
     rnn_fixture_free(&f);
 
     // dense mode rejects shorter active_len at Step_Forward without sync
-    CHECK(rnn_fixture_setup(&f, 1, 2, 2, 2, 2, TANH, LINEAR, LOSS_MSE, false, true, 3, 2, LINEAR, LOSS_MSE),
-          "active: dense setup");
+    CHECK(rnn_fixture_setup(&f, 1, 2, 2, 2, 2, TANH, LINEAR, LOSS_MSE, false, true, 3, 2, LINEAR, LOSS_MSE), "active: dense setup");
     CHECK(rnn_fixture_create(&f), "active: dense Create");
     f.rnn.active_len = 1;
     f.rnn.Step_Forward(&f.rnn);
@@ -822,8 +790,7 @@ static void test_single_layer_forward_and_loss(void) {
     RnnFixture f;
 
     // MSE single layer, hand-checked forward
-    CHECK(rnn_fixture_setup(&f, 1, 1, 1, 1, 2, LINEAR, LINEAR, LOSS_MSE, false, false, 0, 0, LINEAR, LOSS_MSE),
-          "single: setup mse");
+    CHECK(rnn_fixture_setup(&f, 1, 1, 1, 1, 2, LINEAR, LINEAR, LOSS_MSE, false, false, 0, 0, LINEAR, LOSS_MSE), "single: setup mse");
     CHECK(rnn_fixture_create(&f), "single: Create mse");
 
     const float flat[5] = {2.0f, 0.5f, 3.0f, 4.0f, -1.0f};
@@ -871,9 +838,9 @@ static void test_single_layer_forward_and_loss(void) {
     f.rnn.active_len = 1;
     CHECK(rnn_fixture_create(&f), "single: Create short active");
     CHECK(f.layers[0].Set_Weights(&f.layers[0], flat, 5), "single: short Set_Weights");
-    f.lf[0].x[0] = 1.0f;
-    f.lf[0].x[1] = 2.0f;
-    f.targets[0] = 5.0f;
+    f.lf[0].x[0]         = 1.0f;
+    f.lf[0].x[1]         = 2.0f;
+    f.targets[0]         = 5.0f;
     f_vector_t short_tgt = {f.targets, 1};
     f.rnn.Step_Forward(&f.rnn);
     CHECK((f.layers[0].active_len == 1) && (f.layers[0]._steps == 1), "single: short steps");
@@ -889,12 +856,12 @@ static void test_single_layer_forward_and_loss(void) {
           "single: setup ce");
     CHECK(rnn_fixture_create(&f), "single: Create ce");
     f.rnn.Init_Weights_Seeded(&f.rnn, 0.0f, 99u);
-    f.lf[0].x[0] = 0.3f;
-    f.lf[0].x[1] = -0.4f;
-    f.targets[0] = 1.0f;
-    f.targets[1] = 0.0f;
-    f.targets[2] = 0.0f;
-    f.targets[3] = 1.0f;
+    f.lf[0].x[0]      = 0.3f;
+    f.lf[0].x[1]      = -0.4f;
+    f.targets[0]      = 1.0f;
+    f.targets[1]      = 0.0f;
+    f.targets[2]      = 0.0f;
+    f.targets[3]      = 1.0f;
     f_vector_t ce_tgt = {f.targets, 4};
     f.rnn.Step_Forward(&f.rnn);
     for (int t = 0; t < 2; ++t) {
@@ -917,12 +884,12 @@ static void test_single_layer_forward_and_loss(void) {
           "single: setup ce mismatch");
     CHECK(rnn_fixture_create(&f), "single: Create ce mismatch");
     f.rnn.Init_Weights_Seeded(&f.rnn, 0.0f, 7u);
-    f.lf[0].x[0] = 0.25f;
-    f.targets[0] = 1.0f;
-    f.targets[1] = 0.0f;
+    f.lf[0].x[0]        = 0.25f;
+    f.targets[0]        = 1.0f;
+    f.targets[1]        = 0.0f;
     f_vector_t mism_tgt = {f.targets, 2};
     f.rnn.Step_Forward(&f.rnn);
-    float snap[MAX_WEIGHTS];
+    float     snap[MAX_WEIGHTS];
     const int total = rnn_fixture_total(&f);
     CHECK(f.rnn.Get_Weights(&f.rnn, snap, total), "single ce mismatch: snapshot");
     f.rnn.Step_Errors(&f.rnn, &mism_tgt);
@@ -939,8 +906,7 @@ static void test_single_layer_forward_and_loss(void) {
 static void test_stacked_forward_backward(void) {
     RnnFixture f;
 
-    CHECK(rnn_fixture_setup(&f, 2, 2, 2, 2, 2, LINEAR, LINEAR, LOSS_MSE, false, false, 0, 0, LINEAR, LOSS_MSE),
-          "stack: setup");
+    CHECK(rnn_fixture_setup(&f, 2, 2, 2, 2, 2, LINEAR, LINEAR, LOSS_MSE, false, false, 0, 0, LINEAR, LOSS_MSE), "stack: setup");
     CHECK(rnn_fixture_create(&f), "stack: Create");
     f.rnn.Init_Weights_Seeded(&f.rnn, 0.0f, 321u);
 
@@ -966,7 +932,7 @@ static void test_stacked_forward_backward(void) {
     f.rnn.Step_Forward(&f.rnn);
 
     // Recompute layer 1 forward from layer 0's chained y (LINEAR everywhere)
-    const LayerFixture *l1 = &f.lf[1];
+    const LayerFixture *l1       = &f.lf[1];
     float               hprev[4] = {0.0f};
     float               hcur[4]  = {0.0f};
 
@@ -1004,8 +970,7 @@ static void test_stacked_forward_backward(void) {
     CHECK(f.rnn._err_done && f.layers[0]._err_done && f.layers[1]._err_done, "stack: errors done");
     CHECK(f.layers[0].de_dy.ptr == f.layers[1].de_dx.ptr, "stack: backward propagation pointer");
     CHECK(any_nonzero(f.layers[0].de_dy.ptr, 4), "stack: layer0 receives upstream from layer1");
-    CHECK_NEAR(f.layers[1].de_dy.ptr[0], 2.0f * (f.layers[1].y.ptr[0] - f.targets[0]), 1e-5f,
-               "stack: layer1 de_dy seeded");
+    CHECK_NEAR(f.layers[1].de_dy.ptr[0], 2.0f * (f.layers[1].y.ptr[0] - f.targets[0]), 1e-5f, "stack: layer1 de_dy seeded");
 
     f.rnn.Step_Adjust(&f.rnn);
     f.rnn.Step_Backward(&f.rnn);
@@ -1021,8 +986,7 @@ static void test_stacked_forward_backward(void) {
 static void test_stacked_gradients(void) {
     RnnFixture f;
 
-    CHECK(rnn_fixture_setup(&f, 2, 2, 2, 2, 2, TANH, LINEAR, LOSS_MSE, false, false, 0, 0, LINEAR, LOSS_MSE),
-          "sgrad: setup");
+    CHECK(rnn_fixture_setup(&f, 2, 2, 2, 2, 2, TANH, LINEAR, LOSS_MSE, false, false, 0, 0, LINEAR, LOSS_MSE), "sgrad: setup");
     CHECK(rnn_fixture_create(&f), "sgrad: Create");
     f.rnn.Init_Weights_Seeded(&f.rnn, 0.0f, 777u);
 
@@ -1036,7 +1000,7 @@ static void test_stacked_gradients(void) {
     f.targets[2] = 0.4f;
     f.targets[3] = 0.15f;
 
-    const int total = rnn_fixture_total(&f);
+    const int total   = rnn_fixture_total(&f);
     float    *saved   = calloc((size_t)total, sizeof(float));
     float    *updated = calloc((size_t)total, sizeof(float));
     float    *flat    = calloc((size_t)total, sizeof(float));
@@ -1066,9 +1030,9 @@ static void test_stacked_gradients(void) {
     f.rnn.Step_Backward(&f.rnn);
     CHECK(f.rnn.Get_Weights(&f.rnn, updated, total), "sgrad: Get updated");
 
-    const float eps = 1e-3f;
+    const float eps        = 1e-3f;
     int         mismatches = 0;
-    int         off = 0;
+    int         off        = 0;
 
     for (int p = 0; p < total; ++p) {
         const float w0 = saved[p];
@@ -1087,15 +1051,14 @@ static void test_stacked_gradients(void) {
             // placed after off update check below
         }
 
-        const int layer_idx = (p < f.lf[0].total) ? 0 : 1;
-        const float num  = (e_plus - e_minus) / (2.0f * eps);
-        const float ana  = (w0 - updated[p]) / lr_used[layer_idx];
-        const float diff = fabsf(num - ana);
-        const float tol  = 3e-3f + 2e-2f * fabsf(ana);
+        const int   layer_idx = (p < f.lf[0].total) ? 0 : 1;
+        const float num       = (e_plus - e_minus) / (2.0f * eps);
+        const float ana       = (w0 - updated[p]) / lr_used[layer_idx];
+        const float diff      = fabsf(num - ana);
+        const float tol       = 3e-3f + 2e-2f * fabsf(ana);
 
         if (!(diff <= tol)) {
             mismatches++;
-            printf("FAIL sgrad: param %d num=%g ana=%g diff=%g\n", p, (double)num, (double)ana, (double)diff);
         }
 
         off += 0;
@@ -1113,8 +1076,7 @@ static void test_stacked_gradients(void) {
 static void test_dense_mse(void) {
     RnnFixture f;
 
-    CHECK(rnn_fixture_setup(&f, 1, 2, 2, 2, 2, TANH, LINEAR, LOSS_MSE, false, true, 3, 2, LINEAR, LOSS_MSE),
-          "dmse: setup");
+    CHECK(rnn_fixture_setup(&f, 1, 2, 2, 2, 2, TANH, LINEAR, LOSS_MSE, false, true, 3, 2, LINEAR, LOSS_MSE), "dmse: setup");
     CHECK(rnn_fixture_create(&f), "dmse: Create");
     f.rnn.Init_Weights_Seeded(&f.rnn, 0.0f, 444u);
 
@@ -1140,8 +1102,7 @@ static void test_dense_mse(void) {
     // wrong dense target length is a no-op
     f_vector_t bad_tgt = {f.targets, 3};
     f.rnn.Step_Errors(&f.rnn, &bad_tgt);
-    CHECK(f.rnn._fwd_done && !f.rnn._err_done && !f.rnn.dense._err_done && !f.layers[0]._err_done,
-          "dmse: bad target length no-op");
+    CHECK(f.rnn._fwd_done && !f.rnn._err_done && !f.rnn.dense._err_done && !f.layers[0]._err_done, "dmse: bad target length no-op");
 
     f_vector_t tgt = {f.targets, 2};
     f.rnn.Step_Errors(&f.rnn, &tgt);
@@ -1154,10 +1115,8 @@ static void test_dense_mse(void) {
 
     f.rnn.Step_Backward(&f.rnn);
     CHECK(!f.rnn._fwd_done && !f.rnn._err_done && !f.rnn._adj_done, "dmse: composite flags cleared");
-    CHECK(!f.rnn.dense._fwd_done && !f.rnn.dense._err_done && !f.rnn.dense._adj_done,
-          "dmse: dense flags cleared");
-    CHECK(!f.layers[0]._fwd_done && !f.layers[0]._err_done && !f.layers[0]._adj_done,
-          "dmse: RNN flags cleared");
+    CHECK(!f.rnn.dense._fwd_done && !f.rnn.dense._err_done && !f.rnn.dense._adj_done, "dmse: dense flags cleared");
+    CHECK(!f.layers[0]._fwd_done && !f.layers[0]._err_done && !f.layers[0]._adj_done, "dmse: RNN flags cleared");
 
     float updated[MAX_WEIGHTS];
     CHECK(f.rnn.Get_Weights(&f.rnn, updated, total), "dmse: Get updated");
@@ -1165,17 +1124,14 @@ static void test_dense_mse(void) {
     const int layer_off = f.lf[0].total;
 
     CHECK(memcmp(saved, updated, sizeof(float) * (size_t)layer_off) != 0, "dmse: RNN weights updated");
-    CHECK(memcmp(saved + layer_off, updated + layer_off,
-                 sizeof(float) * (size_t)(total - layer_off)) != 0,
-          "dmse: dense weights updated");
+    CHECK(memcmp(saved + layer_off, updated + layer_off, sizeof(float) * (size_t)(total - layer_off)) != 0, "dmse: dense weights updated");
     rnn_fixture_free(&f);
 }
 
 static void test_dense_ce(void) {
     RnnFixture f;
 
-    CHECK(rnn_fixture_setup(&f, 1, 2, 2, 2, 2, TANH, LINEAR, LOSS_MSE, false, true, 3, 2, SOFTMAX, LOSS_CROSS_ENTROPY),
-          "dce: setup");
+    CHECK(rnn_fixture_setup(&f, 1, 2, 2, 2, 2, TANH, LINEAR, LOSS_MSE, false, true, 3, 2, SOFTMAX, LOSS_CROSS_ENTROPY), "dce: setup");
     CHECK(rnn_fixture_create(&f), "dce: Create");
     CHECK(f.rnn.dense.loss_type == LOSS_CROSS_ENTROPY, "dce: dense loss configured");
     f.rnn.Init_Weights_Seeded(&f.rnn, 0.0f, 2026u);
@@ -1187,7 +1143,7 @@ static void test_dense_ce(void) {
     f.targets[0] = 1.0f;
     f.targets[1] = 0.0f;
 
-    f_vector_t tgt = {f.targets, 2};
+    f_vector_t  tgt   = {f.targets, 2};
     const float loss0 = rnn_fixture_loss(&f, &tgt);
 
     const int iters = 250;
@@ -1232,8 +1188,7 @@ static void test_dense_ce(void) {
     CHECK(f.rnn.dense._fwd_done && !f.rnn.dense._err_done, "dce mismatch: dense no-op");
     CHECK(!f.layers[0]._err_done, "dce mismatch: RNN layer no-op");
     f.rnn.Step_Adjust(&f.rnn);
-    CHECK(!f.rnn._adj_done && !f.rnn.dense._adj_done && !f.layers[0]._adj_done,
-          "dce mismatch: adjust no-op");
+    CHECK(!f.rnn._adj_done && !f.rnn.dense._adj_done && !f.layers[0]._adj_done, "dce mismatch: adjust no-op");
     f.rnn.Step_Backward(&f.rnn);
     CHECK(f.rnn.Get_Weights(&f.rnn, after, total2), "dce mismatch: after Get");
     CHECK(memcmp(snap, after, sizeof(float) * (size_t)total2) == 0, "dce mismatch: weights unchanged");
@@ -1243,23 +1198,20 @@ static void test_dense_ce(void) {
 static void test_dense_lifecycle(void) {
     RnnFixture f;
 
-    CHECK(rnn_fixture_setup(&f, 1, 2, 2, 2, 2, TANH, LINEAR, LOSS_MSE, false, true, 3, 2, LINEAR, LOSS_MSE),
-          "dlife: setup");
+    CHECK(rnn_fixture_setup(&f, 1, 2, 2, 2, 2, TANH, LINEAR, LOSS_MSE, false, true, 3, 2, LINEAR, LOSS_MSE), "dlife: setup");
     CHECK(rnn_fixture_create(&f), "dlife: Create");
     CHECK(f.rnn._is_safe && f.rnn.dense._is_safe, "dlife: safe");
 
-    const int orig_active = f.rnn.active_len;
-    const g_loss_type_t orig_loss = f.rnn.loss_type;
+    const int           orig_active = f.rnn.active_len;
+    const g_loss_type_t orig_loss   = f.rnn.loss_type;
 
     // invalid re-Create keeps the previous valid configuration
     CHECK(!f.rnn.Create(&f.rnn, f.layers, 0, &f.pages_wrap), "dlife: invalid re-Create rejected");
-    CHECK(f.rnn._is_safe && (f.rnn.layers == f.layers) && (f.rnn.pages == &f.pages_wrap),
-          "dlife: invalid re-Create preserves previous");
+    CHECK(f.rnn._is_safe && (f.rnn.layers == f.layers) && (f.rnn.pages == &f.pages_wrap), "dlife: invalid re-Create preserves previous");
 
     // valid re-Create releases and rebuilds the dense head
     CHECK(rnn_fixture_create(&f), "dlife: valid re-Create");
-    CHECK(f.rnn._is_safe && f.rnn.dense._is_safe && (f.rnn.dense.layers.len == 2),
-          "dlife: re-Create dense");
+    CHECK(f.rnn._is_safe && f.rnn.dense._is_safe && (f.rnn.dense.layers.len == 2), "dlife: re-Create dense");
     CHECK(f.layers[0]._is_safe, "dlife: layers survive re-Create");
 
     f.rnn.Destroy(&f.rnn);
@@ -1267,10 +1219,8 @@ static void test_dense_lifecycle(void) {
     CHECK(!f.rnn._fwd_done && !f.rnn._err_done && !f.rnn._adj_done, "dlife: Destroy cleared flags");
     CHECK(!f.rnn.dense._is_safe, "dlife: dense head destroyed");
     CHECK(f.layers[0]._is_safe && (f.lf[0].W_ih != NULL), "dlife: layers remain caller-owned safe");
-    CHECK((f.rnn.active_len == orig_active) && (f.rnn.loss_type == orig_loss),
-          "dlife: Destroy preserves config");
-    CHECK((f.rnn.dense_resources.layers == f.dense_layers) &&
-              (f.rnn.dense_resources.neurons == f.dense_desc) &&
+    CHECK((f.rnn.active_len == orig_active) && (f.rnn.loss_type == orig_loss), "dlife: Destroy preserves config");
+    CHECK((f.rnn.dense_resources.layers == f.dense_layers) && (f.rnn.dense_resources.neurons == f.dense_desc) &&
               (f.rnn.dense_resources.layers_len == 2),
           "dlife: Destroy preserves dense_resources");
     CHECK(f.rnn.pages == NULL, "dlife: caller pages remain untouched");
@@ -1284,12 +1234,11 @@ static void test_dense_lifecycle(void) {
 static void test_weight_api(void) {
     RnnFixture f;
 
-    CHECK(rnn_fixture_setup(&f, 2, 2, 2, 2, 2, TANH, LINEAR, LOSS_MSE, true, true, 3, 2, LINEAR, LOSS_MSE),
-          "wapi: setup");
+    CHECK(rnn_fixture_setup(&f, 2, 2, 2, 2, 2, TANH, LINEAR, LOSS_MSE, true, true, 3, 2, LINEAR, LOSS_MSE), "wapi: setup");
     CHECK(rnn_fixture_create(&f), "wapi: Create");
     f.rnn.Init_Weights_Seeded(&f.rnn, 0.0f, 55u);
 
-    const int total = rnn_fixture_total(&f);
+    const int total    = rnn_fixture_total(&f);
     float    *expected = calloc((size_t)total, sizeof(float));
     float    *src      = calloc((size_t)total, sizeof(float));
     float    *dst      = calloc((size_t)total, sizeof(float));
@@ -1352,9 +1301,8 @@ static void test_weight_api(void) {
     for (int k = 0; k < f.layers_len; ++k) {
         LayerFixture *lf = &f.lf[k];
 
-        CHECK(all_zero(lf->vW_ih, lf->H * lf->I) && all_zero(lf->vb_h, lf->H) &&
-                  all_zero(lf->vW_hh, lf->H * lf->H) && all_zero(lf->vW_hy, lf->O * lf->H) &&
-                  all_zero(lf->vb_y, lf->O),
+        CHECK(all_zero(lf->vW_ih, lf->H * lf->I) && all_zero(lf->vb_h, lf->H) && all_zero(lf->vW_hh, lf->H * lf->H) &&
+                  all_zero(lf->vW_hy, lf->O * lf->H) && all_zero(lf->vb_y, lf->O),
               "wapi: layer velocities cleared on Set");
     }
 
@@ -1382,7 +1330,7 @@ static void test_weight_api(void) {
     CHECK(!f.rnn.Set_Weights(&f.rnn, src, total - 1), "wapi: wrong count rejected");
 
     const float keep_last = src[total - 1];
-    src[total - 1]         = INFINITY;
+    src[total - 1]        = INFINITY;
     CHECK(!f.rnn.Set_Weights(&f.rnn, src, total), "wapi: non-finite rejected");
     src[total - 1] = keep_last;
 
@@ -1392,8 +1340,8 @@ static void test_weight_api(void) {
     for (int k = 0; k < f.layers_len; ++k) {
         LayerFixture *lf = &f.lf[k];
 
-        CHECK((lf->vW_ih[0] == 0.25f) && (lf->vb_h[0] == 0.25f) && (lf->vW_hh[0] == 0.25f) &&
-                  (lf->vW_hy[0] == 0.25f) && (lf->vb_y[0] == 0.25f),
+        CHECK((lf->vW_ih[0] == 0.25f) && (lf->vb_h[0] == 0.25f) && (lf->vW_hh[0] == 0.25f) && (lf->vW_hy[0] == 0.25f) &&
+                  (lf->vb_y[0] == 0.25f),
               "wapi: layer velocities unchanged on failure");
     }
 
@@ -1411,8 +1359,8 @@ static void test_weight_api(void) {
     for (int k = 0; k < f.layers_len; ++k) {
         LayerFixture *lf = &f.lf[k];
 
-        CHECK((lf->vW_ih[0] == 0.25f) && (lf->vb_h[0] == 0.25f) && (lf->vW_hh[0] == 0.25f) &&
-                  (lf->vW_hy[0] == 0.25f) && (lf->vb_y[0] == 0.25f),
+        CHECK((lf->vW_ih[0] == 0.25f) && (lf->vb_h[0] == 0.25f) && (lf->vW_hh[0] == 0.25f) && (lf->vW_hy[0] == 0.25f) &&
+                  (lf->vb_y[0] == 0.25f),
               "wapi: layer velocities unchanged mid-sample");
     }
 

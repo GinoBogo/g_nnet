@@ -16,6 +16,7 @@
 
 #include <stddef.h> // NULL
 #include <stdint.h> // uint32_t
+#include <stdio.h>  // printf
 
 #include "g_cnn.h"
 #include "g_conv.h"
@@ -401,44 +402,44 @@ static int run_cnn(void) {
 // -----------------------------------------------------------------------------
 
 enum {
-    RNN_I        = 2,
-    RNN_H        = 2,
-    RNN_O        = 2,
-    RNN_T        = 2,
-    RNN_P0       = 3,
-    RNN_P1       = 2,
-    RNN_N        = RNN_T * RNN_O,
+    RNN_I  = 2,
+    RNN_H  = 2,
+    RNN_O  = 2,
+    RNN_T  = 2,
+    RNN_P0 = 3,
+    RNN_P1 = 2,
+    RNN_N  = RNN_T * RNN_O,
 };
 
-static float el_x[RNN_T * RNN_I]       = {0.25f, -0.5f, 0.75f, 0.1f};
-static float el_a[RNN_T * RNN_H]       = {0.0f};
-static float el_h[RNN_T * RNN_H]       = {0.0f};
-static float el_dh_da[RNN_T * RNN_H]   = {0.0f};
-static float el_o[RNN_T * RNN_O]       = {0.0f};
-static float el_y[RNN_T * RNN_O]       = {0.0f};
-static float el_dy_do[RNN_T * RNN_O]   = {0.0f};
-static float el_de_dy[RNN_T * RNN_O]   = {0.0f};
-static float el_de_dx[RNN_T * RNN_I]   = {0.0f};
-static float el_h_init[RNN_H]          = {0.1f, -0.2f};
-static float el_h_prev[RNN_H]          = {0.0f};
-static float el_da[RNN_H]              = {0.0f};
-static float el_dh[RNN_H]              = {0.0f};
+static float el_x[RNN_T * RNN_I]     = {0.25f, -0.5f, 0.75f, 0.1f};
+static float el_a[RNN_T * RNN_H]     = {0.0f};
+static float el_h[RNN_T * RNN_H]     = {0.0f};
+static float el_dh_da[RNN_T * RNN_H] = {0.0f};
+static float el_o[RNN_T * RNN_O]     = {0.0f};
+static float el_y[RNN_T * RNN_O]     = {0.0f};
+static float el_dy_do[RNN_T * RNN_O] = {0.0f};
+static float el_de_dy[RNN_T * RNN_O] = {0.0f};
+static float el_de_dx[RNN_T * RNN_I] = {0.0f};
+static float el_h_init[RNN_H]        = {0.1f, -0.2f};
+static float el_h_prev[RNN_H]        = {0.0f};
+static float el_da[RNN_H]            = {0.0f};
+static float el_dh[RNN_H]            = {0.0f};
 
-static float el_w_ih[RNN_H * RNN_I]    = {0.0f};
-static float el_b_h[RNN_H]             = {0.0f};
-static float el_w_hh[RNN_H * RNN_H]    = {0.0f};
-static float el_w_hy[RNN_O * RNN_H]    = {0.0f};
-static float el_b_y[RNN_O]             = {0.0f};
-static float el_gw_ih[RNN_H * RNN_I]   = {0.0f};
-static float el_gb_h[RNN_H]            = {0.0f};
-static float el_gw_hh[RNN_H * RNN_H]   = {0.0f};
-static float el_gw_hy[RNN_O * RNN_H]   = {0.0f};
-static float el_gb_y[RNN_O]            = {0.0f};
-static float el_vw_ih[RNN_H * RNN_I]   = {0.0f};
-static float el_vb_h[RNN_H]            = {0.0f};
-static float el_vw_hh[RNN_H * RNN_H]   = {0.0f};
-static float el_vw_hy[RNN_O * RNN_H]   = {0.0f};
-static float el_vb_y[RNN_O]            = {0.0f};
+static float el_w_ih[RNN_H * RNN_I]  = {0.0f};
+static float el_b_h[RNN_H]           = {0.0f};
+static float el_w_hh[RNN_H * RNN_H]  = {0.0f};
+static float el_w_hy[RNN_O * RNN_H]  = {0.0f};
+static float el_b_y[RNN_O]           = {0.0f};
+static float el_gw_ih[RNN_H * RNN_I] = {0.0f};
+static float el_gb_h[RNN_H]          = {0.0f};
+static float el_gw_hh[RNN_H * RNN_H] = {0.0f};
+static float el_gw_hy[RNN_O * RNN_H] = {0.0f};
+static float el_gb_y[RNN_O]          = {0.0f};
+static float el_vw_ih[RNN_H * RNN_I] = {0.0f};
+static float el_vb_h[RNN_H]          = {0.0f};
+static float el_vw_hh[RNN_H * RNN_H] = {0.0f};
+static float el_vw_hy[RNN_O * RNN_H] = {0.0f};
+static float el_vb_y[RNN_O]          = {0.0f};
 
 static float rnn_target[RNN_T * RNN_O] = {1.0f, 0.0f, 0.0f, 1.0f};
 
@@ -472,11 +473,11 @@ static int run_rnn(void) {
     // --- Primitive layer setup (caller-owned static buffers) ---
     g_elman_vtable(&el_layer);
 
-    el_layer.in_size    = RNN_I;
+    el_layer.in_size     = RNN_I;
     el_layer.hidden_size = RNN_H;
-    el_layer.out_size   = RNN_O;
-    el_layer.seq_len    = RNN_T;
-    el_layer.active_len = RNN_T;
+    el_layer.out_size    = RNN_O;
+    el_layer.seq_len     = RNN_T;
+    el_layer.active_len  = RNN_T;
 
     el_layer.act_h_type     = TANH;
     el_layer.act_y_type     = LINEAR;
@@ -561,37 +562,37 @@ static int run_rnn(void) {
     rnn_net.Destroy(&rnn_net);
 
     // --- Composite smoke, dense-head mode ---
-    dense_pages[0].l_id         = 0;
-    dense_pages[0].x            = (f_vector_t){el_y, RNN_N};
-    dense_pages[0].w            = (f_matrix_t){dense_p0_w, RNN_P0, RNN_N + 1};
-    dense_pages[0].z            = (f_vector_t){dense_p0_z, RNN_P0};
-    dense_pages[0].y            = (f_vector_t){dense_p0_y, RNN_P0};
-    dense_pages[0].dy_dz        = (f_vector_t){dense_p0_dydz, RNN_P0};
-    dense_pages[0].de_dy        = (f_vector_t){dense_p0_dedy, RNN_P0};
-    dense_pages[0].velocity     = (f_matrix_t){dense_p0_v, RNN_P0, RNN_N + 1};
-    dense_pages[0].lr           = 0.01f;
-    dense_pages[0].lr_base      = 0.01f;
-    dense_pages[0].mse          = 0.0f;
-    dense_pages[0].momentum     = 0.9f;
-    dense_pages[0].af_type      = TANH;
-    dense_pages[0].af_args.ptr  = NULL;
-    dense_pages[0].af_args.len  = 0;
+    dense_pages[0].l_id        = 0;
+    dense_pages[0].x           = (f_vector_t){el_y, RNN_N};
+    dense_pages[0].w           = (f_matrix_t){dense_p0_w, RNN_P0, RNN_N + 1};
+    dense_pages[0].z           = (f_vector_t){dense_p0_z, RNN_P0};
+    dense_pages[0].y           = (f_vector_t){dense_p0_y, RNN_P0};
+    dense_pages[0].dy_dz       = (f_vector_t){dense_p0_dydz, RNN_P0};
+    dense_pages[0].de_dy       = (f_vector_t){dense_p0_dedy, RNN_P0};
+    dense_pages[0].velocity    = (f_matrix_t){dense_p0_v, RNN_P0, RNN_N + 1};
+    dense_pages[0].lr          = 0.01f;
+    dense_pages[0].lr_base     = 0.01f;
+    dense_pages[0].mse         = 0.0f;
+    dense_pages[0].momentum    = 0.9f;
+    dense_pages[0].af_type     = TANH;
+    dense_pages[0].af_args.ptr = NULL;
+    dense_pages[0].af_args.len = 0;
 
-    dense_pages[1].l_id         = 1;
-    dense_pages[1].x            = (f_vector_t){dense_p0_y, RNN_P0};
-    dense_pages[1].w            = (f_matrix_t){dense_p1_w, RNN_P1, RNN_P0 + 1};
-    dense_pages[1].z            = (f_vector_t){dense_p1_z, RNN_P1};
-    dense_pages[1].y            = (f_vector_t){dense_p1_y, RNN_P1};
-    dense_pages[1].dy_dz        = (f_vector_t){dense_p1_dydz, RNN_P1};
-    dense_pages[1].de_dy        = (f_vector_t){dense_p1_dedy, RNN_P1};
-    dense_pages[1].velocity     = (f_matrix_t){dense_p1_v, RNN_P1, RNN_P0 + 1};
-    dense_pages[1].lr           = 0.01f;
-    dense_pages[1].lr_base      = 0.01f;
-    dense_pages[1].mse          = 0.0f;
-    dense_pages[1].momentum     = 0.9f;
-    dense_pages[1].af_type      = LINEAR;
-    dense_pages[1].af_args.ptr  = NULL;
-    dense_pages[1].af_args.len  = 0;
+    dense_pages[1].l_id        = 1;
+    dense_pages[1].x           = (f_vector_t){dense_p0_y, RNN_P0};
+    dense_pages[1].w           = (f_matrix_t){dense_p1_w, RNN_P1, RNN_P0 + 1};
+    dense_pages[1].z           = (f_vector_t){dense_p1_z, RNN_P1};
+    dense_pages[1].y           = (f_vector_t){dense_p1_y, RNN_P1};
+    dense_pages[1].dy_dz       = (f_vector_t){dense_p1_dydz, RNN_P1};
+    dense_pages[1].de_dy       = (f_vector_t){dense_p1_dedy, RNN_P1};
+    dense_pages[1].velocity    = (f_matrix_t){dense_p1_v, RNN_P1, RNN_P0 + 1};
+    dense_pages[1].lr          = 0.01f;
+    dense_pages[1].lr_base     = 0.01f;
+    dense_pages[1].mse         = 0.0f;
+    dense_pages[1].momentum    = 0.9f;
+    dense_pages[1].af_type     = LINEAR;
+    dense_pages[1].af_args.ptr = NULL;
+    dense_pages[1].af_args.len = 0;
 
     dense_desc[0].ptr = dense_neurons0;
     dense_desc[0].len = RNN_P0;
@@ -602,11 +603,11 @@ static int run_rnn(void) {
     dense_wrap.len = 2;
 
     g_rnn_vtable(&rnn_net);
-    rnn_net.active_len                   = RNN_T;
-    rnn_net.loss_type                    = LOSS_MSE;
-    rnn_net.dense_resources.layers       = dense_layers;
-    rnn_net.dense_resources.neurons      = dense_desc;
-    rnn_net.dense_resources.layers_len   = 2;
+    rnn_net.active_len                 = RNN_T;
+    rnn_net.loss_type                  = LOSS_MSE;
+    rnn_net.dense_resources.layers     = dense_layers;
+    rnn_net.dense_resources.neurons    = dense_desc;
+    rnn_net.dense_resources.layers_len = 2;
 
     if (!rnn_net.Create(&rnn_net, &el_layer, 1, &dense_wrap)) {
         return 0;
@@ -626,7 +627,33 @@ static int run_rnn(void) {
 }
 
 int main(void) {
-    return (run_mlp() && run_layer() && run_cnn() && run_rnn()) ? 0 : 1;
+    int checks   = 0;
+    int failures = 0;
+
+    ++checks;
+    if (!run_mlp()) {
+        ++failures;
+        printf("FAIL [%s:%d] mlp\n", __FILE__, __LINE__);
+    }
+    ++checks;
+    if (!run_layer()) {
+        ++failures;
+        printf("FAIL [%s:%d] layer\n", __FILE__, __LINE__);
+    }
+    ++checks;
+    if (!run_cnn()) {
+        ++failures;
+        printf("FAIL [%s:%d] cnn\n", __FILE__, __LINE__);
+    }
+    ++checks;
+    if (!run_rnn()) {
+        ++failures;
+        printf("FAIL [%s:%d] rnn\n", __FILE__, __LINE__);
+    }
+
+    printf("%d checks, %d failures\n", checks, failures);
+
+    return failures ? 1 : 0;
 }
 
 // -----------------------------------------------------------------------------
