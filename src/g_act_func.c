@@ -17,10 +17,17 @@
 #include "g_page.h"
 
 // -----------------------------------------------------------------------------
-// SECTION: local helpers
+// SECTION: local types
 
-typedef void (*g_act_func_batch_call_t)(
-    g_act_func_args_t args, const float *z, float *y, float *dy_dz, int n);
+typedef void (*g_act_func_batch_call_t)(g_act_func_args_t args, const float *z, float *y, float *dy_dz, int n);
+
+typedef struct _af_batch_entry_t {
+    g_act_func_alone_call_t alone;
+    g_act_func_batch_call_t batch;
+} _af_batch_entry_t;
+
+// -----------------------------------------------------------------------------
+// SECTION: local helpers
 
 static inline void _af_linear_at(g_act_func_args_t args, const float *z, float *y, float *dy_dz, int i) {
     (void)args;
@@ -292,24 +299,19 @@ static void _af_softmax_batch(g_act_func_args_t args, const float *z, float *y, 
 // -----------------------------------------------------------------------------
 // SECTION: batch lookup
 
-typedef struct _af_batch_entry_t {
-    g_act_func_alone_call_t alone;
-    g_act_func_batch_call_t batch;
-} _af_batch_entry_t;
-
 static const _af_batch_entry_t _af_batch_map[] = {
-    {_af_linear,     _af_linear_batch    },
-    {_af_tanh,       _af_tanh_batch      },
-    {_af_relu,       _af_relu_batch      },
+    {    _af_linear,     _af_linear_batch},
+    {      _af_tanh,       _af_tanh_batch},
+    {      _af_relu,       _af_relu_batch},
     {_af_leaky_relu, _af_leaky_relu_batch},
-    {_af_prelu,      _af_prelu_batch     },
-    {_af_swish,      _af_swish_batch     },
-    {_af_elu,        _af_elu_batch       },
-    {_af_softplus,   _af_softplus_batch  },
-    {_af_gelu,       _af_gelu_batch      },
+    {     _af_prelu,      _af_prelu_batch},
+    {     _af_swish,      _af_swish_batch},
+    {       _af_elu,        _af_elu_batch},
+    {  _af_softplus,   _af_softplus_batch},
+    {      _af_gelu,       _af_gelu_batch},
     {_af_hard_swish, _af_hard_swish_batch},
-    {_af_sigmoid,    _af_sigmoid_batch   },
-    {_af_softmax,    _af_softmax_batch   },
+    {   _af_sigmoid,    _af_sigmoid_batch},
+    {   _af_softmax,    _af_softmax_batch},
 };
 
 static g_act_func_batch_call_t _af_batch_for(g_act_func_alone_call_t alone) {
@@ -443,8 +445,8 @@ void g_act_func_apply(g_act_func_alone_call_t af_call, g_act_func_args_t af_args
  * @note No-op if @p page, @c page->af_call, or any buffer is NULL, or @p n <= 0.
  */
 void g_act_func_apply_page(g_page_t *page, int n) {
-    if ((page == NULL) || (page->af_call == NULL) || (page->z.ptr == NULL) || (page->y.ptr == NULL) ||
-        (page->dy_dz.ptr == NULL) || (n <= 0)) {
+    if ((page == NULL) || (page->af_call == NULL) || (page->z.ptr == NULL) || (page->y.ptr == NULL) || (page->dy_dz.ptr == NULL) ||
+        (n <= 0)) {
         return;
     }
 
