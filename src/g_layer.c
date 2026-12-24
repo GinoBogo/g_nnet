@@ -127,8 +127,19 @@ static bool _all_finite(const float *src, int count) {
  * @param[in] len Number of floats (may be zero).
  * @return @p len * sizeof(float), or 0 when @p len <= 0.
  */
-static size_t _float_bytes(size_t len) {
-    return (len > 0) ? (len * sizeof(float)) : 0;
+static size_t _float_bytes(int len) {
+    return (len > 0) ? ((size_t)len * sizeof(float)) : 0;
+}
+
+/**
+ * @brief Return the byte length of a row-major float matrix.
+ *
+ * @param[in] row Number of rows (may be <= 0).
+ * @param[in] col Number of columns (may be <= 0).
+ * @return @c row * @c col * sizeof(float), or 0 when either is <= 0.
+ */
+static size_t _matrix_bytes(int row, int col) {
+    return ((row > 0) && (col > 0)) ? ((size_t)row * (size_t)col * sizeof(float)) : 0;
 }
 
 /**
@@ -176,17 +187,51 @@ static bool _neurons_overlap_page(const g_neurons_t *neurons, const g_page_t *pa
 
     const size_t n_bytes = (size_t)neurons->len * sizeof(g_neuron_t);
 
-    rvalue = _ranges_overlap(neurons->ptr, n_bytes, page->x.ptr, _float_bytes(page->x.len)) ||                               //
-             _ranges_overlap(neurons->ptr, n_bytes, page->w.ptr, _float_bytes((size_t)page->w.row * (size_t)page->w.col)) || //
-             _ranges_overlap(neurons->ptr, n_bytes, page->z.ptr, _float_bytes(page->z.len)) ||                               //
-             _ranges_overlap(neurons->ptr, n_bytes, page->y.ptr, _float_bytes(page->y.len)) ||                               //
-             _ranges_overlap(neurons->ptr, n_bytes, page->dy_dz.ptr, _float_bytes(page->dy_dz.len)) ||                       //
-             _ranges_overlap(neurons->ptr, n_bytes, page->de_dy.ptr, _float_bytes(page->de_dy.len)) ||                       //
-             _ranges_overlap(neurons->ptr,
-                             n_bytes,
-                             page->velocity.ptr,                                                       //
-                             _float_bytes((size_t)page->velocity.row * (size_t)page->velocity.col)) || //
-             _ranges_overlap(neurons->ptr, n_bytes, page->af_args.ptr, _float_bytes(page->af_args.len));
+    // clang-format off
+    rvalue = _ranges_overlap(neurons->ptr, n_bytes, page->x.ptr       , _float_bytes(page->x.len))                              || //
+             _ranges_overlap(neurons->ptr, n_bytes, page->w.ptr       , _matrix_bytes(page->w.row , page->w.col))               || //
+             _ranges_overlap(neurons->ptr, n_bytes, page->z.ptr       , _float_bytes(page->z.len))                              || //
+             _ranges_overlap(neurons->ptr, n_bytes, page->y.ptr       , _float_bytes(page->y.len))                              || //
+             _ranges_overlap(neurons->ptr, n_bytes, page->dy_dz.ptr   , _float_bytes(page->dy_dz.len))                          || //
+             _ranges_overlap(neurons->ptr, n_bytes, page->de_dy.ptr   , _float_bytes(page->de_dy.len))                          || //
+             _ranges_overlap(neurons->ptr, n_bytes, page->velocity.ptr, _matrix_bytes(page->velocity.row , page->velocity.col)) || //
+             _ranges_overlap(neurons->ptr, n_bytes, page->af_args.ptr , _float_bytes(page->af_args.len));
+    // clang-format on
+
+    return rvalue;
+}
+
+/**
+ * @brief Check that no two page buffer byte ranges overlap.
+ *
+ * The page shapes must already be validated (positive lengths) so every byte
+ * length is well-defined. NULL optional buffers are ignored.
+ *
+ * @param[in] page  Page whose buffers are validated.
+ * @return true if every pair of non-empty page buffer ranges is disjoint.
+ */
+static bool _page_buffers_disjoint(const g_page_t *page) {
+    // 0=x, 1=z, 2=y, 3=w, 4=dy_dz, 5=de_dy, 6=velocity, 7=af_args
+    const void *ptr[8] = {
+        page->x.ptr, page->z.ptr, page->y.ptr, page->w.ptr, page->dy_dz.ptr, page->de_dy.ptr, page->velocity.ptr, page->af_args.ptr};
+    const size_t len[8] = {_float_bytes(page->x.len),                             //
+                           _float_bytes(page->z.len),                             //
+                           _float_bytes(page->y.len),                             //
+                           _matrix_bytes(page->w.row, page->w.col),               //
+                           _float_bytes(page->dy_dz.len),                         //
+                           _float_bytes(page->de_dy.len),                         //
+                           _matrix_bytes(page->velocity.row, page->velocity.col), //
+                           _float_bytes(page->af_args.len)};
+
+    bool rvalue = true;
+
+    for (int i = 0; rvalue && (i < 8); ++i) {
+        for (int j = i + 1; rvalue && (j < 8); ++j) {
+            if (_ranges_overlap(ptr[i], len[i], ptr[j], len[j])) {
+                rvalue = false;
+            }
+        }
+    }
 
     return rvalue;
 }
@@ -738,8 +783,10 @@ static void Step_Backward(struct g_layer_t *self) {
  *
  * Checks (a snapshot at Create time; buffers must not be resized or re-aliased
  * afterwards): @p page and its @c x/@c w/@c z/@c y/@c dy_dz/ @c de_dy buffers
- * are non-NULL; @c page->l_id == @p l_id; no aliasing among @c x, @c z, @c y,
- * @c dy_dz, @c de_dy, @c velocity, @c af_args and any @c w row; @c x.len > 0;
+ * are non-NULL; @c page->l_id == @p l_id; no byte-range overlap among @c x,
+ * @c z, @c y, @c dy_dz, @c de_dy, @c velocity, @c af_args and the @c w buffer
+ * (offset-overlapping views are rejected, not only equal pointers);
+ * @c x.len > 0;
  * @c w.col == x.len + 1 (bias in the last column); @c w.row == z.len == y.len
  * > 0; @c dy_dz.len == z.len; @c de_dy.len == y.len; known activation type;
  * finite, non-negative @c lr and @c mse; finite @c momentum in [0, 1); and the
@@ -768,58 +815,14 @@ static bool Check(const struct g_layer_t *self, const struct g_page_t *page, int
         rvalue = rvalue && (page->de_dy.ptr != NULL);
 
         if (rvalue) {
-            // forward propagation
-            rvalue = rvalue && (page->x.ptr != page->z.ptr);
-            rvalue = rvalue && (page->x.ptr != page->y.ptr);
-            rvalue = rvalue && (page->z.ptr != page->y.ptr);
-
-            // backward propagation
-            rvalue = rvalue && (page->dy_dz.ptr != page->de_dy.ptr);
-
-            rvalue = rvalue && (page->dy_dz.ptr != page->x.ptr);
-            rvalue = rvalue && (page->dy_dz.ptr != page->z.ptr);
-            rvalue = rvalue && (page->dy_dz.ptr != page->y.ptr);
-
-            rvalue = rvalue && (page->de_dy.ptr != page->x.ptr);
-            rvalue = rvalue && (page->de_dy.ptr != page->z.ptr);
-            rvalue = rvalue && (page->de_dy.ptr != page->y.ptr);
-
-            // momentum buffer is a page buffer now: it must not alias any
-            // other page view (including the weight rows below).
-            rvalue = rvalue && (page->velocity.ptr != page->x.ptr);
-            rvalue = rvalue && (page->velocity.ptr != page->z.ptr);
-            rvalue = rvalue && (page->velocity.ptr != page->y.ptr);
-            rvalue = rvalue && (page->velocity.ptr != page->dy_dz.ptr);
-            rvalue = rvalue && (page->velocity.ptr != page->de_dy.ptr);
-        }
-
-        if (rvalue) {
+            // every weight row must be addressable
             const int P = page->w.row;
 
             for (int j = 0; j < P; ++j) {
-                float *page__w_ptr = f_matrix_row(&page->w, j);
-
-                rvalue = page__w_ptr != NULL;
+                rvalue = f_matrix_row(&page->w, j) != NULL;
 
                 if (!rvalue) {
                     break; // exit loop if null pointer
-                }
-
-                // forward propagation
-                rvalue = rvalue && (page__w_ptr != page->x.ptr);
-                rvalue = rvalue && (page__w_ptr != page->z.ptr);
-                rvalue = rvalue && (page__w_ptr != page->y.ptr);
-
-                // backward propagation
-                rvalue = rvalue && (page__w_ptr != page->dy_dz.ptr);
-                rvalue = rvalue && (page__w_ptr != page->de_dy.ptr);
-                rvalue = rvalue && (page__w_ptr != page->velocity.ptr);
-
-                // activation args (softmax scratch must not alias weights)
-                rvalue = rvalue && (page__w_ptr != page->af_args.ptr);
-
-                if (!rvalue) {
-                    break; // exit loop if weights are invalid
                 }
             }
         }
@@ -879,14 +882,10 @@ static bool Check(const struct g_layer_t *self, const struct g_page_t *page, int
             }
         }
 
-        if (rvalue && (page->af_args.ptr != NULL)) {
-            // af_args (sandbox/scratch) must not alias any other page buffer
-            rvalue = rvalue && (page->af_args.ptr != page->x.ptr);
-            rvalue = rvalue && (page->af_args.ptr != page->z.ptr);
-            rvalue = rvalue && (page->af_args.ptr != page->y.ptr);
-            rvalue = rvalue && (page->af_args.ptr != page->dy_dz.ptr);
-            rvalue = rvalue && (page->af_args.ptr != page->de_dy.ptr);
-            rvalue = rvalue && (page->af_args.ptr != page->velocity.ptr);
+        if (rvalue) {
+            // no two page buffer byte ranges may overlap (range-based, so an
+            // offset-overlapping view inside another buffer is also rejected)
+            rvalue = _page_buffers_disjoint(page);
         }
     }
 

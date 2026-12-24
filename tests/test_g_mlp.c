@@ -882,14 +882,34 @@ static void test_activation_extremes(void) {
 
 static void test_activation_batch_parity(void) {
     const g_act_func_type_t types[] = {
-        LINEAR, TANH, RELU, LEAKY_RELU, PRELU, SWISH,
-        ELU, SOFTPLUS, GELU, HARD_SWISH, SIGMOID, SOFTMAX,
+        LINEAR,
+        TANH,
+        RELU,
+        LEAKY_RELU,
+        PRELU,
+        SWISH,
+        ELU,
+        SOFTPLUS,
+        GELU,
+        HARD_SWISH,
+        SIGMOID,
+        SOFTMAX,
     };
     const char *names[] = {
-        "linear", "tanh", "relu", "leaky_relu", "prelu", "swish",
-        "elu", "softplus", "gelu", "hard_swish", "sigmoid", "softmax",
+        "linear",
+        "tanh",
+        "relu",
+        "leaky_relu",
+        "prelu",
+        "swish",
+        "elu",
+        "softplus",
+        "gelu",
+        "hard_swish",
+        "sigmoid",
+        "softmax",
     };
-    const int n = 4;
+    const int   n     = 4;
     const float zs[4] = {-3.0f, -0.75f, 0.0f, 2.0f};
 
     for (size_t t = 0; t < sizeof(types) / sizeof(types[0]); ++t) {
@@ -2059,6 +2079,41 @@ static void test_velocity_mismatch(void) {
     storage_free(&s);
 }
 
+static void test_offset_alias_validation(void) {
+    // Layer: velocity starting one float into w (same shape) must be rejected.
+    {
+        Storage   s;
+        g_page_t  page;
+        g_layer_t layer;
+
+        storage_alloc(&s, 2, 2, 1);
+        page_fill(&page, &s, 0, 2, 2, TANH, 1, 0.01f);
+        page.velocity.ptr = s.w + 1; // offset-overlapping w, not pointer-equal
+
+        g_layer_vtable(&layer);
+        layer_configure(&layer, &page, &s);
+        CHECK(layer.Create(&layer, &page, 0) == false, "offset_alias: velocity offset-in-w rejected");
+        CHECK(page.af_call == NULL, "offset_alias: no stale af_call after rejection");
+        layer.Destroy(&layer);
+        storage_free(&s);
+    }
+
+    // MLP: two pages sharing an offset-overlapping velocity buffer.
+    {
+        const int               dims[] = {2, 3, 2};
+        const g_act_func_type_t acts[] = {TANH, SIGMOID};
+        Fixture                 f;
+        g_mlp_t                 net;
+
+        CHECK(fixture_build(&f, dims, 2, acts, NULL, 0.01f) == 1, "offset_alias: fixture");
+        f.pages[1].velocity.ptr = f.pages[0].velocity.ptr + 1;
+        fixture_attach(&f, &net);
+        CHECK(net.Check(&net, &f.wrap) == false, "offset_alias: shared offset velocity rejected by Check");
+        CHECK(net.Create(&net, &f.wrap) == false, "offset_alias: shared offset velocity rejected by Create");
+        fixture_free(&f);
+    }
+}
+
 static void test_nan_inf_propagation(void) {
     const int               dims[] = {2, 2, 1};
     const g_act_func_type_t acts[] = {LINEAR, LINEAR}; // Linear output so Inf propagates
@@ -2303,6 +2358,7 @@ int main(void) {
 
     // Edge Cases / Robustness
     test_velocity_mismatch();
+    test_offset_alias_validation();
     test_nan_inf_propagation();
     test_minimal_network();
 

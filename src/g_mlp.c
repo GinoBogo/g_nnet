@@ -140,8 +140,19 @@ static bool _all_finite(const float *src, int count) {
  * @param[in] len Number of floats (may be zero).
  * @return @p len * sizeof(float), or 0 when @p len <= 0.
  */
-static size_t _float_bytes(size_t len) {
-    return (len > 0) ? (len * sizeof(float)) : 0;
+static size_t _float_bytes(int len) {
+    return (len > 0) ? ((size_t)len * sizeof(float)) : 0;
+}
+
+/**
+ * @brief Return the byte length of a row-major float matrix.
+ *
+ * @param[in] row Number of rows (may be <= 0).
+ * @param[in] col Number of columns (may be <= 0).
+ * @return @c row * @c col * sizeof(float), or 0 when either is <= 0.
+ */
+static size_t _matrix_bytes(int row, int col) {
+    return ((row > 0) && (col > 0)) ? ((size_t)row * (size_t)col * sizeof(float)) : 0;
 }
 
 /**
@@ -183,17 +194,14 @@ static bool _page_bytes_overlap(const void *ptr, size_t n_bytes, const g_page_t 
         return false;
     }
 
-    rvalue = _ranges_overlap(ptr, n_bytes, page->x.ptr, _float_bytes((size_t)page->x.len)) ||               //
-             _ranges_overlap(ptr, n_bytes, page->w.ptr, _float_bytes((size_t)page->w.row * page->w.col)) || //
-             _ranges_overlap(ptr, n_bytes, page->z.ptr, _float_bytes((size_t)page->z.len)) ||               //
-             _ranges_overlap(ptr, n_bytes, page->y.ptr, _float_bytes((size_t)page->y.len)) ||               //
-             _ranges_overlap(ptr, n_bytes, page->dy_dz.ptr, _float_bytes((size_t)page->dy_dz.len)) ||       //
-             _ranges_overlap(ptr, n_bytes, page->de_dy.ptr, _float_bytes((size_t)page->de_dy.len)) ||       //
-             _ranges_overlap(ptr,
-                             n_bytes,
-                             page->velocity.ptr,                                               //
-                             _float_bytes((size_t)page->velocity.row * page->velocity.col)) || //
-             _ranges_overlap(ptr, n_bytes, page->af_args.ptr, _float_bytes((size_t)page->af_args.len));
+    rvalue = _ranges_overlap(ptr, n_bytes, page->x.ptr, _float_bytes(page->x.len)) ||                                    //
+             _ranges_overlap(ptr, n_bytes, page->w.ptr, _matrix_bytes(page->w.row, page->w.col)) ||                      //
+             _ranges_overlap(ptr, n_bytes, page->z.ptr, _float_bytes(page->z.len)) ||                                    //
+             _ranges_overlap(ptr, n_bytes, page->y.ptr, _float_bytes(page->y.len)) ||                                    //
+             _ranges_overlap(ptr, n_bytes, page->dy_dz.ptr, _float_bytes(page->dy_dz.len)) ||                            //
+             _ranges_overlap(ptr, n_bytes, page->de_dy.ptr, _float_bytes(page->de_dy.len)) ||                            //
+             _ranges_overlap(ptr, n_bytes, page->velocity.ptr, _matrix_bytes(page->velocity.row, page->velocity.col)) || //
+             _ranges_overlap(ptr, n_bytes, page->af_args.ptr, _float_bytes(page->af_args.len));
 
     return rvalue;
 }
@@ -732,21 +740,38 @@ static bool Check(const struct g_mlp_t *self, const g_pages_t *pages) {
         // must not be shared across pages either.
         const int L = pages->len;
 
-        for (int k0 = 0; k0 < L - 1; ++k0) {
-            for (int k1 = k0 + 1; k1 < L; ++k1) {
+        for (int k0 = 0; rvalue && (k0 < L - 1); ++k0) {
+            for (int k1 = k0 + 1; rvalue && (k1 < L); ++k1) {
                 g_page_t *a = &pages->ptr[k0];
                 g_page_t *b = &pages->ptr[k1];
 
-                float *buf0[8] = {a->x.ptr, a->z.ptr, a->y.ptr, a->w.ptr, a->dy_dz.ptr, a->de_dy.ptr, a->velocity.ptr, a->af_args.ptr};
-                float *buf1[8] = {b->x.ptr, b->z.ptr, b->y.ptr, b->w.ptr, b->dy_dz.ptr, b->de_dy.ptr, b->velocity.ptr, b->af_args.ptr};
+                // field order: 0=x, 1=z, 2=y, 3=w, 4=dy_dz, 5=de_dy, 6=velocity, 7=af_args
+                const void *ptr0[8] = {a->x.ptr, a->z.ptr, a->y.ptr, a->w.ptr, a->dy_dz.ptr, a->de_dy.ptr, a->velocity.ptr, a->af_args.ptr};
+                const void *ptr1[8] = {b->x.ptr, b->z.ptr, b->y.ptr, b->w.ptr, b->dy_dz.ptr, b->de_dy.ptr, b->velocity.ptr, b->af_args.ptr};
+                const size_t len0[8] = {_float_bytes(a->x.len),                          //
+                                        _float_bytes(a->z.len),                          //
+                                        _float_bytes(a->y.len),                          //
+                                        _matrix_bytes(a->w.row, a->w.col),               //
+                                        _float_bytes(a->dy_dz.len),                      //
+                                        _float_bytes(a->de_dy.len),                      //
+                                        _matrix_bytes(a->velocity.row, a->velocity.col), //
+                                        _float_bytes(a->af_args.len)};
+                const size_t len1[8] = {_float_bytes(b->x.len),                          //
+                                        _float_bytes(b->z.len),                          //
+                                        _float_bytes(b->y.len),                          //
+                                        _matrix_bytes(b->w.row, b->w.col),               //
+                                        _float_bytes(b->dy_dz.len),                      //
+                                        _float_bytes(b->de_dy.len),                      //
+                                        _matrix_bytes(b->velocity.row, b->velocity.col), //
+                                        _float_bytes(b->af_args.len)};
 
-                for (int f = 0; f < 8; ++f) {
-                    for (int g = 0; g < 8; ++g) {
+                for (int f = 0; rvalue && (f < 8); ++f) {
+                    for (int g = 0; rvalue && (g < 8); ++g) {
                         const bool intended = (f == 2) && (g == 0) && (k1 == k0 + 1);
 
-                        // NULL is not an alias (optional velocity/af_args).
-                        if ((buf0[f] != NULL) && (buf1[g] != NULL) && !intended) {
-                            rvalue = rvalue && (buf0[f] != buf1[g]);
+                        // NULL/empty buffers cannot overlap; offset overlaps count.
+                        if (!intended && _ranges_overlap(ptr0[f], len0[f], ptr1[g], len1[g])) {
+                            rvalue = false;
                         }
                     }
                 }

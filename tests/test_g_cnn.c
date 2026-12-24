@@ -564,6 +564,15 @@ static void test_conv_validation(void) {
     {
         ConvFixture f;
 
+        conv_fixture_setup(&f, 1, 2, 2, 1, 2, 2, 1, 1, 0, 0, LINEAR, 0.01f, false);
+        f.conv.velocity = (f_vector_t){f.conv.w.ptr + 1, f.conv.w.len};
+        CHECK(!f.conv.Create(&f.conv), "conv val: offset velocity inside w rejected");
+        conv_fixture_free(&f);
+    }
+
+    {
+        ConvFixture f;
+
         conv_fixture_setup(&f, 1, 2, 2, 1, 2, 2, 1, 1, 0, 0, LINEAR, 0.01f, true);
         f.conv.de_dx.h += 1;
         CHECK(!f.conv.Create(&f.conv), "conv val: bad de_dx shape rejected");
@@ -769,6 +778,15 @@ static void test_pool_validation(void) {
         pool_fixture_setup(&f, 1, 2, 2, 2, 2, 2, 2, true);
         f.pool.y.ptr = f.pool.x.ptr;
         CHECK(!f.pool.Create(&f.pool), "pool val: aliased x/y rejected");
+        pool_fixture_free(&f);
+    }
+
+    {
+        PoolFixture f;
+
+        pool_fixture_setup(&f, 1, 2, 2, 2, 2, 2, 2, true);
+        f.pool.argmax = (int *)(f.pool.x.ptr + 1);
+        CHECK(!f.pool.Create(&f.pool), "pool val: offset argmax inside x rejected");
         pool_fixture_free(&f);
     }
 

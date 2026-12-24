@@ -297,8 +297,35 @@ static bool _all_finite(const float *src, int count) {
  * @param[in] len Number of floats (may be zero).
  * @return @p len * sizeof(float), or 0 when @p len <= 0.
  */
-static size_t _float_bytes(size_t len) {
-    return (len > 0) ? (len * sizeof(float)) : 0;
+static size_t _float_bytes(int len) {
+    return (len > 0) ? ((size_t)len * sizeof(float)) : 0;
+}
+
+/**
+ * @brief Return the byte length of a row-major float matrix.
+ *
+ * @param[in] row Number of rows (may be <= 0).
+ * @param[in] col Number of columns (may be <= 0).
+ * @return @c row * @c col * sizeof(float), or 0 when either is <= 0.
+ */
+static size_t _matrix_bytes(int row, int col) {
+    return ((row > 0) && (col > 0)) ? ((size_t)row * (size_t)col * sizeof(float)) : 0;
+}
+
+/**
+ * @brief Return the byte length of a float tensor.
+ *
+ * @param[in] ten Tensor to measure (may be NULL or have invalid dims).
+ * @return @c c * @c h * @c w * sizeof(float), or 0 when any dim is <= 0.
+ */
+static size_t _tensor_bytes(const f_tensor_t *ten) {
+    size_t rvalue = 0;
+
+    if ((ten != NULL) && (ten->c > 0) && (ten->h > 0) && (ten->w > 0)) {
+        rvalue = (size_t)ten->c * (size_t)ten->h * (size_t)ten->w * sizeof(float);
+    }
+
+    return rvalue;
 }
 
 /**
@@ -341,14 +368,14 @@ static bool _page_bytes_overlap(const void *ptr, size_t n_bytes, const g_page_t 
     }
 
     // clang-format off
-    rvalue = _ranges_overlap(ptr , n_bytes , page->x.ptr       , _float_bytes((size_t)page->x.len))                             ||
-             _ranges_overlap(ptr , n_bytes , page->w.ptr       , _float_bytes((size_t)page->w.row * page->w.col))               ||
-             _ranges_overlap(ptr , n_bytes , page->z.ptr       , _float_bytes((size_t)page->z.len))                             ||
-             _ranges_overlap(ptr , n_bytes , page->y.ptr       , _float_bytes((size_t)page->y.len))                             ||
-             _ranges_overlap(ptr , n_bytes , page->dy_dz.ptr   , _float_bytes((size_t)page->dy_dz.len))                         ||
-             _ranges_overlap(ptr , n_bytes , page->de_dy.ptr   , _float_bytes((size_t)page->de_dy.len))                         ||
-             _ranges_overlap(ptr , n_bytes , page->velocity.ptr, _float_bytes((size_t)page->velocity.row * page->velocity.col)) ||
-             _ranges_overlap(ptr , n_bytes , page->af_args.ptr , _float_bytes((size_t)page->af_args.len));
+    rvalue = _ranges_overlap(ptr , n_bytes , page->x.ptr       , _float_bytes(page->x.len))                          ||
+             _ranges_overlap(ptr , n_bytes , page->w.ptr       , _matrix_bytes(page->w.row, page->w.col))            ||
+             _ranges_overlap(ptr , n_bytes , page->z.ptr       , _float_bytes(page->z.len))                          ||
+             _ranges_overlap(ptr , n_bytes , page->y.ptr       , _float_bytes(page->y.len))                          ||
+             _ranges_overlap(ptr , n_bytes , page->dy_dz.ptr   , _float_bytes(page->dy_dz.len))                      ||
+             _ranges_overlap(ptr , n_bytes , page->de_dy.ptr   , _float_bytes(page->de_dy.len))                      ||
+             _ranges_overlap(ptr , n_bytes , page->velocity.ptr, _matrix_bytes(page->velocity.row, page->velocity.col)) ||
+             _ranges_overlap(ptr , n_bytes , page->af_args.ptr , _float_bytes(page->af_args.len));
     // clang-format on
 
     return rvalue;
@@ -823,6 +850,38 @@ static bool Check(const struct g_cnn_t *self, g_cnn_stage_t *stages, int stages_
         if (rvalue) {
             prev      = cur;
             have_prev = true;
+        }
+    }
+
+    if (rvalue) {
+        // No unintended byte-range overlap between distinct stages: only the
+        // exact chain aliases y[k] == x[k+1] and de_dy[k] == de_dx[k+1] are
+        // allowed. Offset-overlapping stage buffers are rejected.
+        for (int i = 0; rvalue && (i < stages_len); ++i) {
+            _stage_ref_t ri;
+
+            rvalue = _stage_ref(&stages[i], &ri);
+
+            for (int j = i + 1; rvalue && (j < stages_len); ++j) {
+                _stage_ref_t rj;
+
+                rvalue = _stage_ref(&stages[j], &rj);
+
+                if (rvalue) {
+                    const f_tensor_t *bi[4] = {ri.x, ri.y, ri.de_dy, ri.de_dx};
+                    const f_tensor_t *bj[4] = {rj.x, rj.y, rj.de_dy, rj.de_dx};
+
+                    for (int a = 0; rvalue && (a < 4); ++a) {
+                        for (int b = 0; rvalue && (b < 4); ++b) {
+                            const bool intended = (j == i + 1) && (((a == 1) && (b == 0)) || ((a == 2) && (b == 3)));
+
+                            if (!intended && _ranges_overlap(bi[a]->ptr, _tensor_bytes(bi[a]), bj[b]->ptr, _tensor_bytes(bj[b]))) {
+                                rvalue = false;
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 

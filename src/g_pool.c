@@ -12,6 +12,7 @@
 #include "g_pool.h"
 
 #include <stddef.h> // NULL
+#include <stdint.h> // uintptr_t
 
 // -----------------------------------------------------------------------------
 // SECTION: local helpers
@@ -84,18 +85,59 @@ static int _out_dim(int in, int k, int stride) {
 }
 
 /**
- * @brief Check that no two pointers in an array alias each other.
+ * @brief Return the byte length of a float tensor.
  *
- * @param[in] ptrs  Array of pointers to compare.
- * @param[in] n     Number of entries.
- * @return true if all non-NULL entries are pairwise distinct.
+ * @param[in] ten Tensor to measure (may be NULL or have invalid dims).
+ * @return @c c * @c h * @c w * sizeof(float), or 0 when any dim is <= 0.
  */
-static bool _no_alias(const void *const *ptrs, int n) {
+static size_t _tensor_bytes(const f_tensor_t *ten) {
+    size_t rvalue = 0;
+
+    if ((ten != NULL) && (ten->c > 0) && (ten->h > 0) && (ten->w > 0)) {
+        rvalue = (size_t)ten->c * (size_t)ten->h * (size_t)ten->w * sizeof(float);
+    }
+
+    return rvalue;
+}
+
+/**
+ * @brief Check whether two byte ranges overlap.
+ *
+ * @param[in] a     First range (may be NULL).
+ * @param[in] a_len First range length in bytes.
+ * @param[in] b     Second range (may be NULL).
+ * @param[in] b_len Second range length in bytes.
+ * @return true if both ranges are non-empty and their address ranges overlap.
+ */
+static bool _ranges_overlap(const void *a, size_t a_len, const void *b, size_t b_len) {
+    bool rvalue = (a != NULL) && (b != NULL) && (a_len > 0) && (b_len > 0);
+
+    if (rvalue) {
+        const uintptr_t a0 = (uintptr_t)a;
+        const uintptr_t a1 = a0 + a_len;
+        const uintptr_t b0 = (uintptr_t)b;
+        const uintptr_t b1 = b0 + b_len;
+
+        rvalue = (a0 < b1) && (b0 < a1);
+    }
+
+    return rvalue;
+}
+
+/**
+ * @brief Check that no two buffer byte ranges overlap.
+ *
+ * @param[in] ptrs  Array of buffer pointers (non-NULL entries).
+ * @param[in] lens  Array of buffer byte lengths (same order as @p ptrs).
+ * @param[in] n     Number of entries.
+ * @return true if all non-empty entries are pairwise disjoint.
+ */
+static bool _no_alias(const void *const *ptrs, const size_t *lens, int n) {
     bool rvalue = true;
 
-    for (int i = 0; i < n; ++i) {
-        for (int j = i + 1; j < n; ++j) {
-            if ((ptrs[i] != NULL) && (ptrs[i] == ptrs[j])) {
+    for (int i = 0; rvalue && (i < n); ++i) {
+        for (int j = i + 1; rvalue && (j < n); ++j) {
+            if (_ranges_overlap(ptrs[i], lens[i], ptrs[j], lens[j])) {
                 rvalue = false;
             }
         }
@@ -315,15 +357,30 @@ static bool Check(const struct g_pool_t *self) {
 
     if (rvalue) {
         const void *ptrs[5];
+        size_t      lens[5];
         int         n = 0;
 
-        ptrs[n++] = self->x.ptr;
-        ptrs[n++] = self->y.ptr;
-        ptrs[n++] = self->de_dy.ptr;
-        ptrs[n++] = (self->de_dx.ptr != NULL) ? (const void *)self->de_dx.ptr : NULL;
-        ptrs[n++] = (const void *)self->argmax;
+        ptrs[n] = self->x.ptr;
+        lens[n] = _tensor_bytes(&self->x);
+        ++n;
+        ptrs[n] = self->y.ptr;
+        lens[n] = _tensor_bytes(&self->y);
+        ++n;
+        ptrs[n] = self->de_dy.ptr;
+        lens[n] = _tensor_bytes(&self->de_dy);
+        ++n;
 
-        rvalue = _no_alias(ptrs, n);
+        if (self->de_dx.ptr != NULL) {
+            ptrs[n] = self->de_dx.ptr;
+            lens[n] = _tensor_bytes(&self->de_dx);
+            ++n;
+        }
+
+        ptrs[n] = (const void *)self->argmax;
+        lens[n] = (size_t)self->in_c * (size_t)out_h * (size_t)out_w * sizeof(int);
+        ++n;
+
+        rvalue = _no_alias(ptrs, lens, n);
     }
 
     return rvalue;

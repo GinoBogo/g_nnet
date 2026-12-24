@@ -14,6 +14,7 @@
 #include <limits.h> // INT_MAX
 #include <math.h>   // fabsf, isfinite, fmaxf, fminf, sqrtf
 #include <stddef.h> // NULL
+#include <stdint.h> // uintptr_t
 #include <string.h> // memcpy
 
 #include "g_act_func.h"
@@ -153,18 +154,69 @@ static int _out_dim(int in, int k, int pad, int stride) {
 }
 
 /**
- * @brief Check that no two pointers in an array alias each other.
+ * @brief Return the byte length of a float buffer.
  *
- * @param[in] ptrs  Array of pointers to compare.
- * @param[in] n     Number of entries.
- * @return true if all non-NULL entries are pairwise distinct.
+ * @param[in] len Number of floats (may be <= 0).
+ * @return @p len * sizeof(float), or 0 when @p len <= 0.
  */
-static bool _no_alias(const float *const *ptrs, int n) {
+static size_t _float_bytes(int len) {
+    return (len > 0) ? ((size_t)len * sizeof(float)) : 0;
+}
+
+/**
+ * @brief Return the byte length of a float tensor.
+ *
+ * @param[in] ten Tensor to measure (may be NULL or have invalid dims).
+ * @return @c c * @c h * @c w * sizeof(float), or 0 when any dim is <= 0.
+ */
+static size_t _tensor_bytes(const f_tensor_t *ten) {
+    size_t rvalue = 0;
+
+    if ((ten != NULL) && (ten->c > 0) && (ten->h > 0) && (ten->w > 0)) {
+        rvalue = (size_t)ten->c * (size_t)ten->h * (size_t)ten->w * sizeof(float);
+    }
+
+    return rvalue;
+}
+
+/**
+ * @brief Check whether two byte ranges overlap.
+ *
+ * @param[in] a     First range (may be NULL).
+ * @param[in] a_len First range length in bytes.
+ * @param[in] b     Second range (may be NULL).
+ * @param[in] b_len Second range length in bytes.
+ * @return true if both ranges are non-empty and their address ranges overlap.
+ */
+static bool _ranges_overlap(const void *a, size_t a_len, const void *b, size_t b_len) {
+    bool rvalue = (a != NULL) && (b != NULL) && (a_len > 0) && (b_len > 0);
+
+    if (rvalue) {
+        const uintptr_t a0 = (uintptr_t)a;
+        const uintptr_t a1 = a0 + a_len;
+        const uintptr_t b0 = (uintptr_t)b;
+        const uintptr_t b1 = b0 + b_len;
+
+        rvalue = (a0 < b1) && (b0 < a1);
+    }
+
+    return rvalue;
+}
+
+/**
+ * @brief Check that no two buffer byte ranges overlap.
+ *
+ * @param[in] ptrs  Array of buffer pointers (non-NULL entries).
+ * @param[in] lens  Array of buffer byte lengths (same order as @p ptrs).
+ * @param[in] n     Number of entries.
+ * @return true if all non-empty entries are pairwise disjoint.
+ */
+static bool _no_alias(const void *const *ptrs, const size_t *lens, int n) {
     bool rvalue = true;
 
-    for (int i = 0; i < n; ++i) {
-        for (int j = i + 1; j < n; ++j) {
-            if ((ptrs[i] != NULL) && (ptrs[i] == ptrs[j])) {
+    for (int i = 0; rvalue && (i < n); ++i) {
+        for (int j = i + 1; rvalue && (j < n); ++j) {
+            if (_ranges_overlap(ptrs[i], lens[i], ptrs[j], lens[j])) {
                 rvalue = false;
             }
         }
@@ -742,30 +794,51 @@ static bool Check(const struct g_conv_t *self) {
     }
 
     if (rvalue) {
-        const float *ptrs[10];
-        int          n = 0;
+        const void *ptrs[10];
+        size_t      lens[10];
+        int         n = 0;
 
-        ptrs[n++] = self->x.ptr;
-        ptrs[n++] = self->z.ptr;
-        ptrs[n++] = self->y.ptr;
-        ptrs[n++] = self->dy_dz.ptr;
-        ptrs[n++] = self->de_dy.ptr;
-        ptrs[n++] = self->w.ptr;
-        ptrs[n++] = self->b.ptr;
+        ptrs[n] = self->x.ptr;
+        lens[n] = _tensor_bytes(&self->x);
+        ++n;
+        ptrs[n] = self->z.ptr;
+        lens[n] = _tensor_bytes(&self->z);
+        ++n;
+        ptrs[n] = self->y.ptr;
+        lens[n] = _tensor_bytes(&self->y);
+        ++n;
+        ptrs[n] = self->dy_dz.ptr;
+        lens[n] = _tensor_bytes(&self->dy_dz);
+        ++n;
+        ptrs[n] = self->de_dy.ptr;
+        lens[n] = _tensor_bytes(&self->de_dy);
+        ++n;
+        ptrs[n] = self->w.ptr;
+        lens[n] = _float_bytes(self->w.len);
+        ++n;
+        ptrs[n] = self->b.ptr;
+        lens[n] = _float_bytes(self->b.len);
+        ++n;
 
         if (self->de_dx.ptr != NULL) {
-            ptrs[n++] = self->de_dx.ptr;
+            ptrs[n] = self->de_dx.ptr;
+            lens[n] = _tensor_bytes(&self->de_dx);
+            ++n;
         }
 
         if (self->velocity.ptr != NULL) {
-            ptrs[n++] = self->velocity.ptr;
+            ptrs[n] = self->velocity.ptr;
+            lens[n] = _float_bytes(self->velocity.len);
+            ++n;
         }
 
         if (((self->af_type == LEAKY_RELU) || (self->af_type == ELU)) && (self->af_args.ptr != NULL)) {
-            ptrs[n++] = self->af_args.ptr;
+            ptrs[n] = self->af_args.ptr;
+            lens[n] = _float_bytes(self->af_args.len);
+            ++n;
         }
 
-        rvalue = _no_alias(ptrs, n);
+        rvalue = _no_alias(ptrs, lens, n);
     }
 
     return rvalue;
