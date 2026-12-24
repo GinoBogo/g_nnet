@@ -149,6 +149,8 @@ Layers and neurons are caller-owned: give the layer array and one neuron
 descriptor per layer (a `g_neurons_t` whose length equals the page's
 neuron count).
 
+![MLP schema](docs/images/mlp_schema.svg)
+
 ### CNN network
 
 A CNN (convolutional neural network) is an ordered list of stages —
@@ -170,7 +172,9 @@ first dense-head page (same buffer, same length). The CNN needs at least
 one stage. The dense head is an ordinary `g_mlp_t` over chained pages
 (at least two).
 
-### Recurrent layers and network
+![CNN schema](docs/images/cnn_schema.svg)
+
+### RNN network
 
 A **recurrent layer** keeps a hidden state that carries information from one
 time step to the next. The `g_elman` pseudo-class is a single vanilla Elman
@@ -202,6 +206,8 @@ into every layer during `Step_Forward`. Step t of a layer buffer of width N
 lives at index t*N + i (time-major). Within a layer, buffers must be pairwise
 non-overlapping; cross-layer aliasing is allowed only for the intended chain
 pairs.
+
+![RNN schema](docs/images/rnn_schema.svg)
 
 ## Activation functions
 
