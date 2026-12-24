@@ -115,7 +115,7 @@ static bool Create(struct g_neuron_t *self, g_page_t *page, int n_id) {
 
         // Resolve and validate BEFORE mutating the shared page, so a failed
         // Create never leaves a stale page->af_call behind.
-        g_act_func_call_t expected = NULL;
+        g_act_func_alone_call_t expected = NULL;
 
         if (rvalue) {
             expected = g_act_func_resolve(page->af_type);

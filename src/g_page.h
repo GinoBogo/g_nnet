@@ -13,7 +13,7 @@
 #ifndef G_PAGE_H
 #define G_PAGE_H
 
-#include "g_act_func.h"  // g_act_func_type_t, g_act_func_call_t, g_act_func_args_t
+#include "g_act_func.h"  // g_act_func_type_t, g_act_func_alone_call_t, g_act_func_args_t
 #include "g_container.h" // f_vector_t, f_matrix_t, f_tensor_t
 
 // -----------------------------------------------------------------------------
@@ -57,7 +57,7 @@ typedef struct g_page_t {
 
     // activation function
     g_act_func_type_t af_type; ///< Activation function identifier.
-    g_act_func_call_t af_call; ///< Resolved activation callback.
+    g_act_func_alone_call_t af_call; ///< Resolved activation callback.
     g_act_func_args_t af_args; ///< Activation arguments.
 } g_page_t;
 

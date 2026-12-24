@@ -880,6 +880,122 @@ static void test_activation_extremes(void) {
     }
 }
 
+static void test_activation_batch_parity(void) {
+    const g_act_func_type_t types[] = {
+        LINEAR, TANH, RELU, LEAKY_RELU, PRELU, SWISH,
+        ELU, SOFTPLUS, GELU, HARD_SWISH, SIGMOID, SOFTMAX,
+    };
+    const char *names[] = {
+        "linear", "tanh", "relu", "leaky_relu", "prelu", "swish",
+        "elu", "softplus", "gelu", "hard_swish", "sigmoid", "softmax",
+    };
+    const int n = 4;
+    const float zs[4] = {-3.0f, -0.75f, 0.0f, 2.0f};
+
+    for (size_t t = 0; t < sizeof(types) / sizeof(types[0]); ++t) {
+        Storage   s;
+        g_page_t  page;
+        const int af_len = (types[t] == PRELU) ? n : ((types[t] == SOFTMAX) ? 2 : 1);
+
+        storage_alloc(&s, 2, n, af_len);
+        page_fill(&page, &s, 0, 2, n, types[t], af_len, 0.01f);
+        page.af_call = g_act_func_resolve(types[t]);
+        CHECK(page.af_call != NULL, "batch parity: resolve");
+
+        memcpy(s.z, zs, sizeof(zs));
+
+        if (types[t] == LEAKY_RELU) {
+            s.af[0] = 0.1f;
+        } else if (types[t] == ELU) {
+            s.af[0] = 1.0f;
+        } else if (types[t] == PRELU) {
+            for (int i = 0; i < n; ++i) {
+                s.af[i] = 0.1f;
+            }
+        } else if (types[t] == SOFTMAX) {
+            float zmax = s.z[0];
+            for (int i = 1; i < n; ++i) {
+                if (s.z[i] > zmax) {
+                    zmax = s.z[i];
+                }
+            }
+            float sum = 0.0f;
+            for (int i = 0; i < n; ++i) {
+                sum += expf(s.z[i] - zmax);
+            }
+            s.af[0] = sum;
+            s.af[1] = zmax;
+        }
+
+        // Baseline: original per-neuron callback calls.
+        for (int i = 0; i < n; ++i) {
+            page.af_call(&page, i);
+        }
+        float y_ref[4];
+        float dy_ref[4];
+        memcpy(y_ref, s.y, sizeof(y_ref));
+        memcpy(dy_ref, s.dydz, sizeof(dy_ref));
+
+        // Batch page path.
+        memset(s.y, 0, sizeof(y_ref));
+        memset(s.dydz, 0, sizeof(dy_ref));
+        g_act_func_apply_page(&page, n);
+
+        for (int i = 0; i < n; ++i) {
+            char label[64];
+            snprintf(label, sizeof(label), "%s batch page y[%d]", names[t], i);
+            CHECK(fabsf(s.y[i] - y_ref[i]) <= 1e-6f, label);
+            snprintf(label, sizeof(label), "%s batch page dy[%d]", names[t], i);
+            CHECK(fabsf(s.dydz[i] - dy_ref[i]) <= 1e-6f, label);
+        }
+
+        // Batch flat path.
+        memset(s.y, 0, sizeof(y_ref));
+        memset(s.dydz, 0, sizeof(dy_ref));
+        g_act_func_apply(page.af_call, page.af_args, s.z, s.y, s.dydz, n);
+
+        for (int i = 0; i < n; ++i) {
+            char label[64];
+            snprintf(label, sizeof(label), "%s batch flat y[%d]", names[t], i);
+            CHECK(fabsf(s.y[i] - y_ref[i]) <= 1e-6f, label);
+            snprintf(label, sizeof(label), "%s batch flat dy[%d]", names[t], i);
+            CHECK(fabsf(s.dydz[i] - dy_ref[i]) <= 1e-6f, label);
+        }
+
+        storage_free(&s);
+    }
+}
+
+static int g_custom_af_calls = 0;
+
+static void custom_af(g_page_t *page, int n_id) {
+    g_custom_af_calls++;
+    page->y.ptr[n_id]     = page->z.ptr[n_id] + 1.0f;
+    page->dy_dz.ptr[n_id] = 2.0f;
+}
+
+static void test_activation_custom_fallback(void) {
+    Storage  s;
+    g_page_t page;
+
+    storage_alloc(&s, 1, 2, 1);
+    page_fill(&page, &s, 0, 1, 2, TANH, 1, 0.01f);
+    page.af_call = custom_af;
+    s.z[0]       = 1.0f;
+    s.z[1]       = 2.0f;
+
+    g_custom_af_calls = 0;
+    g_act_func_apply_page(&page, 2);
+    CHECK(g_custom_af_calls == 2, "custom fallback: page calls");
+    CHECK(s.y[0] == 2.0f && s.y[1] == 3.0f, "custom fallback: page output");
+    CHECK(s.dydz[0] == 2.0f && s.dydz[1] == 2.0f, "custom fallback: page deriv");
+
+    g_act_func_apply(page.af_call, page.af_args, s.z, s.y, s.dydz, 2);
+    CHECK(g_custom_af_calls == 4, "custom fallback: flat calls");
+
+    storage_free(&s);
+}
+
 // -----------------------------------------------------------------------------
 // SECTION: Training Flow / Step Order
 // -----------------------------------------------------------------------------
@@ -2150,6 +2266,8 @@ int main(void) {
     test_gelu_hard_swish();
     test_init_rows_differ();
     test_activation_extremes();
+    test_activation_batch_parity();
+    test_activation_custom_fallback();
 
     // Training Flow / Step Order
     test_step_order();

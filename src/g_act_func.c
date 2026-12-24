@@ -12,330 +12,323 @@
 #include "g_act_func.h"
 
 #include <math.h>   // expf, tanhf, log1pf
-#include <stddef.h> // NULL
+#include <stddef.h> // NULL, size_t
 
 #include "g_page.h"
 
 // -----------------------------------------------------------------------------
 // SECTION: local helpers
 
-/**
- * @brief LINEAR activation: y = z.
- *
- * Identity activation, mainly for input passthrough layers.
- *
- * @param[in] page  Page owning the @c z/@c y/@c dy_dz buffers.
- * @param[in] n_id  Neuron index within the page.
- *
- * @note Derivative dy/dz = 1.
- */
-static void _af_linear(g_page_t *page, int n_id) {
-    float *Z = &page->z.ptr[n_id];
-    float *Y = &page->y.ptr[n_id];
+typedef void (*g_act_func_batch_call_t)(
+    g_act_func_args_t args, const float *z, float *y, float *dy_dz, int n);
 
-    *Y = *Z;
+static inline void _af_linear_at(g_act_func_args_t args, const float *z, float *y, float *dy_dz, int i) {
+    (void)args;
 
-    float *dY_dZ = &page->dy_dz.ptr[n_id];
-
-    *dY_dZ = 1.0f;
+    y[i]     = z[i];
+    dy_dz[i] = 1.0f;
 }
 
-/**
- * @brief TANH activation: y = tanh(z).
- *
- * Bounded hyperbolic tangent.
- *
- * @param[in] page  Page owning the @c z/@c y/@c dy_dz buffers.
- * @param[in] n_id  Neuron index within the page.
- *
- * @note Derivative dy/dz = 1 - y*y.
- */
-static void _af_tanh(g_page_t *page, int n_id) {
-    float *Z = &page->z.ptr[n_id];
-    float *Y = &page->y.ptr[n_id];
+static inline void _af_tanh_at(g_act_func_args_t args, const float *z, float *y, float *dy_dz, int i) {
+    (void)args;
 
-    *Y = tanhf(*Z);
-
-    float *dY_dZ = &page->dy_dz.ptr[n_id];
-
-    *dY_dZ = 1.0f - ((*Y) * (*Y));
+    const float v = tanhf(z[i]);
+    y[i]          = v;
+    dy_dz[i]      = 1.0f - (v * v);
 }
 
-/**
- * @brief RELU activation: y = z > 0 ? z : 0.
- *
- * Rectified linear unit.
- *
- * @param[in] page  Page owning the @c z/@c y/@c dy_dz buffers.
- * @param[in] n_id  Neuron index within the page.
- *
- * @note Derivative dy/dz = z > 0 ? 1 : 0 (0 at z == 0).
- */
-static void _af_relu(g_page_t *page, int n_id) {
-    float *Z = &page->z.ptr[n_id];
-    float *Y = &page->y.ptr[n_id];
+static inline void _af_relu_at(g_act_func_args_t args, const float *z, float *y, float *dy_dz, int i) {
+    (void)args;
 
-    *Y = *Z > 0.0f ? *Z : 0.0f;
-
-    float *dY_dZ = &page->dy_dz.ptr[n_id];
-
-    *dY_dZ = *Z > 0.0f ? 1.0f : 0.0f;
+    const float v = z[i];
+    y[i]          = v > 0.0f ? v : 0.0f;
+    dy_dz[i]      = v > 0.0f ? 1.0f : 0.0f;
 }
 
-/**
- * @brief LEAKY_RELU activation: y = z > 0 ? z : alpha*z.
- *
- * Slope alpha is read from @c page->af_args.ptr[0] (required by Create).
- *
- * @param[in] page  Page owning the @c z/@c y/@c dy_dz buffers.
- * @param[in] n_id  Neuron index within the page.
- *
- * @note Derivative dy/dz = z > 0 ? 1 : alpha.
- */
-static void _af_leaky_relu(g_page_t *page, int n_id) {
-    float *Z = &page->z.ptr[n_id];
-    float *Y = &page->y.ptr[n_id];
+static inline void _af_leaky_relu_at(g_act_func_args_t args, const float *z, float *y, float *dy_dz, int i) {
+    const float alpha = args.ptr[0];
+    const float v     = z[i];
 
-    const float alpha = page->af_args.ptr[0];
-
-    *Y = *Z > 0.0f ? *Z : alpha * (*Z);
-
-    float *dY_dZ = &page->dy_dz.ptr[n_id];
-
-    *dY_dZ = *Z > 0.0f ? 1.0f : alpha;
+    y[i]     = v > 0.0f ? v : alpha * v;
+    dy_dz[i] = v > 0.0f ? 1.0f : alpha;
 }
 
-/**
- * @brief PRELU activation: y = z > 0 ? z : beta*z.
- *
- * Per-neuron slope beta = @c page->af_args.ptr[n_id] (required by Create). Beta
- * is learned in g_layer Step_Backward for z <= 0.
- *
- * @param[in] page  Page owning the @c z/@c y/@c dy_dz buffers.
- * @param[in] n_id  Neuron index within the page.
- *
- * @note Derivative dy/dz = z > 0 ? 1 : beta.
- */
-static void _af_prelu(g_page_t *page, int n_id) {
-    float *Z = &page->z.ptr[n_id];
-    float *Y = &page->y.ptr[n_id];
+static inline void _af_prelu_at(g_act_func_args_t args, const float *z, float *y, float *dy_dz, int i) {
+    const float beta = args.ptr[i];
+    const float v    = z[i];
 
-    const float beta = page->af_args.ptr[n_id];
-
-    *Y = *Z > 0.0f ? *Z : beta * (*Z);
-
-    float *dY_dZ = &page->dy_dz.ptr[n_id];
-
-    *dY_dZ = *Z > 0.0f ? 1.0f : beta;
+    y[i]     = v > 0.0f ? v : beta * v;
+    dy_dz[i] = v > 0.0f ? 1.0f : beta;
 }
 
-/**
- * @brief SWISH activation: y = z * sigma(z), sigma(z) = 1 / (1 + exp(-z)).
- *
- * Silu activation.
- *
- * @param[in] page  Page owning the @c z/@c y/@c dy_dz buffers.
- * @param[in] n_id  Neuron index within the page.
- *
- * @note Derivative dy/dz = y + sigma*(1 - y), equivalent to sigma + y*(1 -
- *       sigma).
- */
-static void _af_swish(g_page_t *page, int n_id) {
-    float *Z = &page->z.ptr[n_id];
-    float *Y = &page->y.ptr[n_id];
+static inline void _af_swish_at(g_act_func_args_t args, const float *z, float *y, float *dy_dz, int i) {
+    (void)args;
 
-    const float sigma = 1.0f / (1.0f + expf(-(*Z)));
+    const float v     = z[i];
+    const float sigma = 1.0f / (1.0f + expf(-v));
+    const float out   = v * sigma;
 
-    *Y = (*Z) * sigma;
-
-    float *dY_dZ = &page->dy_dz.ptr[n_id];
-
-    *dY_dZ = (*Y) + sigma * (1.0f - (*Y));
+    y[i]     = out;
+    dy_dz[i] = out + sigma * (1.0f - out);
 }
 
-/**
- * @brief ELU activation: y = z > 0 ? z : alpha*(exp(z) - 1).
- *
- * Alpha is read from @c page->af_args.ptr[0] (required by Create).
- *
- * @param[in] page  Page owning the @c z/@c y/@c dy_dz buffers.
- * @param[in] n_id  Neuron index within the page.
- *
- * @note Derivative dy/dz = z > 0 ? 1 : y + alpha.
- */
-static void _af_elu(g_page_t *page, int n_id) {
-    float *Z = &page->z.ptr[n_id];
-    float *Y = &page->y.ptr[n_id];
+static inline void _af_elu_at(g_act_func_args_t args, const float *z, float *y, float *dy_dz, int i) {
+    const float alpha = args.ptr[0];
+    const float v     = z[i];
+    const float out   = v > 0.0f ? v : alpha * (expf(v) - 1.0f);
 
-    const float alpha = page->af_args.ptr[0];
-
-    *Y = *Z > 0.0f ? *Z : alpha * (expf(*Z) - 1.0f);
-
-    float *dY_dZ = &page->dy_dz.ptr[n_id];
-
-    *dY_dZ = *Z > 0.0f ? 1.0f : (*Y) + alpha;
+    y[i]     = out;
+    dy_dz[i] = v > 0.0f ? 1.0f : out + alpha;
 }
 
-/**
- * @brief SOFTPLUS activation: y = log(1 + exp(z)).
- *
- * Evaluated in the numerically stable branch form (expf only on non-positive
- * arguments) so large |z| cannot overflow to inf/NaN.
- *
- * @param[in] page  Page owning the @c z/@c y/@c dy_dz buffers.
- * @param[in] n_id  Neuron index within the page.
- *
- * @note Derivative dy/dz = sigmoid(z), computed stably per branch.
- */
-static void _af_softplus(g_page_t *page, int n_id) {
-    float *Z = &page->z.ptr[n_id];
-    float *Y = &page->y.ptr[n_id];
+static inline void _af_softplus_at(g_act_func_args_t args, const float *z, float *y, float *dy_dz, int i) {
+    (void)args;
 
-    float *dY_dZ = &page->dy_dz.ptr[n_id];
+    const float v = z[i];
 
     // Numerically stable form: expf() is only evaluated on non-positive
-    // arguments, so large |Z| cannot overflow to inf/NaN.
-    if (*Z >= 0.0f) {
-        const float e = expf(-(*Z));
+    // arguments, so large |v| cannot overflow to inf/NaN.
+    if (v >= 0.0f) {
+        const float e = expf(-v);
 
-        *Y     = (*Z) + log1pf(e);
-        *dY_dZ = 1.0f / (1.0f + e);
+        y[i]     = v + log1pf(e);
+        dy_dz[i] = 1.0f / (1.0f + e);
     } else {
-        const float e = expf(*Z);
+        const float e = expf(v);
 
-        *Y     = log1pf(e);
-        *dY_dZ = e / (1.0f + e);
+        y[i]     = log1pf(e);
+        dy_dz[i] = e / (1.0f + e);
     }
 }
 
-/**
- * @brief GELU activation (tanh approximation): y = 0.5*z*(1 + tanh(u)).
- *
- * @c u = sqrt(2/pi)*(z + 0.044715*z^3). @p page->af_args is unused.
- *
- * @param[in] page  Page owning the @c z/@c y/@c dy_dz buffers.
- * @param[in] n_id  Neuron index within the page.
- *
- * @note Derivative dy/dz = 0.5*(1 + tanh(u)) + 0.5*z*(1 - tanh(u)^2)*u'(z),
- *       with u'(z) = sqrt(2/pi)*(1 + 3*0.044715*z^2). Values with |z| >= 10
- *       short-circuit to the saturated limits (z, 1) and (0, 0): tanhf
- *       saturates exactly there, so the exact form would yield 0 * inf = NaN.
- */
-static void _af_gelu(g_page_t *page, int n_id) {
-    float *Z = &page->z.ptr[n_id];
-    float *Y = &page->y.ptr[n_id];
+static inline void _af_gelu_at(g_act_func_args_t args, const float *z, float *y, float *dy_dz, int i) {
+    (void)args;
 
-    float *dY_dZ = &page->dy_dz.ptr[n_id];
+    const float v = z[i];
 
-    const float z = *Z;
-
-    if (z >= 10.0f) { // saturated: GELU(z) == z, derivative 1
-        *Y     = z;
-        *dY_dZ = 1.0f;
-    } else if (z <= -10.0f) { // saturated: GELU(z) == 0, derivative 0
-        *Y     = 0.0f;
-        *dY_dZ = 0.0f;
+    if (v >= 10.0f) { // saturated: GELU(z) == z, derivative 1
+        y[i]     = v;
+        dy_dz[i] = 1.0f;
+    } else if (v <= -10.0f) { // saturated: GELU(z) == 0, derivative 0
+        y[i]     = 0.0f;
+        dy_dz[i] = 0.0f;
     } else {
-        const float u = 0.79788456f * z * (1.0f + 0.044715f * z * z);
+        const float u = 0.79788456f * v * (1.0f + 0.044715f * v * v);
         const float t = tanhf(u);
 
-        *Y = 0.5f * z * (1.0f + t);
+        y[i] = 0.5f * v * (1.0f + t);
 
-        const float du = 0.79788456f * (1.0f + 0.134145f * z * z);
+        const float du = 0.79788456f * (1.0f + 0.134145f * v * v);
 
-        *dY_dZ = (0.5f * (1.0f + t)) + (0.5f * z * (1.0f - (t * t)) * du);
+        dy_dz[i] = (0.5f * (1.0f + t)) + (0.5f * v * (1.0f - (t * t)) * du);
     }
 }
 
-/**
- * @brief HARD_SWISH activation: y = z*clamp(z + 3, 0, 6)/6.
- *
- * @p page->af_args is unused.
- *
- * @param[in] page  Page owning the @c z/@c y/@c dy_dz buffers.
- * @param[in] n_id  Neuron index within the page.
- *
- * @note Derivative dy/dz = 0 for z <= -3, (2*z + 3)/6 for -3 < z < 3 and 1
- *       for z >= 3; at the two kinks the one-sided subgradient is selected.
- */
-static void _af_hard_swish(g_page_t *page, int n_id) {
-    float *Z = &page->z.ptr[n_id];
-    float *Y = &page->y.ptr[n_id];
+static inline void _af_hard_swish_at(g_act_func_args_t args, const float *z, float *y, float *dy_dz, int i) {
+    (void)args;
 
-    float *dY_dZ = &page->dy_dz.ptr[n_id];
-
-    const float z = *Z;
-    const float r = z + 3.0f;
+    const float v = z[i];
+    const float r = v + 3.0f;
 
     if (r <= 0.0f) {
-        *Y     = 0.0f;
-        *dY_dZ = 0.0f;
+        y[i]     = 0.0f;
+        dy_dz[i] = 0.0f;
     } else if (r >= 6.0f) {
-        *Y     = z;
-        *dY_dZ = 1.0f;
+        y[i]     = v;
+        dy_dz[i] = 1.0f;
     } else {
-        *Y     = z * r * (1.0f / 6.0f);
-        *dY_dZ = (2.0f * z + 3.0f) * (1.0f / 6.0f);
+        y[i]     = v * r * (1.0f / 6.0f);
+        dy_dz[i] = (2.0f * v + 3.0f) * (1.0f / 6.0f);
     }
 }
 
-/**
- * @brief SIGMOID activation: y = 1 / (1 + exp(-z)).
- *
- * Logistic activation, output in (0, 1).
- *
- * @param[in] page  Page owning the @c z/@c y/@c dy_dz buffers.
- * @param[in] n_id  Neuron index within the page.
- *
- * @note Derivative dy/dz = y*(1 - y).
- */
-static void _af_sigmoid(g_page_t *page, int n_id) {
-    float *Z = &page->z.ptr[n_id];
-    float *Y = &page->y.ptr[n_id];
+static inline void _af_sigmoid_at(g_act_func_args_t args, const float *z, float *y, float *dy_dz, int i) {
+    (void)args;
 
-    *Y = 1.0f / (1.0f + expf(-(*Z)));
+    const float v = 1.0f / (1.0f + expf(-z[i]));
 
-    float *dY_dZ = &page->dy_dz.ptr[n_id];
-
-    *dY_dZ = (*Y) * (1.0f - (*Y));
+    y[i]     = v;
+    dy_dz[i] = v * (1.0f - v);
 }
 
-/**
- * @brief SOFTMAX activation: y = exp(z - Z_max) / sum_exp.
- *
- * @c sum_exp (@c af_args.ptr[0]) and @c Z_max (@c af_args.ptr[1]) are
- * layer-owned scratch values computed by g_layer Step_Forward between the Z and
- * Y phases; subtracting Z_max keeps expf arguments <= 0.
- *
- * @param[in] page  Page owning the @c z/@c y/@c dy_dz buffers.
- * @param[in] n_id  Neuron index within the page.
- *
- * @note Only the diagonal term y*(1-y) is stored in @c dy_dz. The exact softmax
- *       Jacobian-vector product (off-diagonal terms included) is applied in
- *       g_layer Step_Errors/Step_Backward, which bypass @c dy_dz for SOFTMAX
- *       pages.
- */
-static void _af_softmax(g_page_t *page, int n_id) {
-    float *Z = &page->z.ptr[n_id];
-    float *Y = &page->y.ptr[n_id];
+static inline void _af_softmax_at(g_act_func_args_t args, const float *z, float *y, float *dy_dz, int i) {
+    const float sum_exp = args.ptr[0];
+    const float z_max   = args.ptr[1];
+    const float v       = expf(z[i] - z_max) / sum_exp;
 
-    const float sum_exp = page->af_args.ptr[0];
-    const float Z_max   = page->af_args.ptr[1];
-
-    *Y = expf(*Z - Z_max) / sum_exp;
-
-    float *dY_dZ = &page->dy_dz.ptr[n_id];
+    y[i] = v;
 
     // NOTE: diagonal term only. The exact softmax Jacobian-vector product
     // is applied in g_layer Step_Errors/Step_Backward, which bypass this.
-    *dY_dZ = (*Y) * (1.0f - (*Y));
+    dy_dz[i] = v * (1.0f - v);
+}
+
+// -----------------------------------------------------------------------------
+// SECTION: per-neuron callbacks
+
+static void _af_linear(g_page_t *page, int n_id) {
+    _af_linear_at(page->af_args, page->z.ptr, page->y.ptr, page->dy_dz.ptr, n_id);
+}
+
+static void _af_tanh(g_page_t *page, int n_id) {
+    _af_tanh_at(page->af_args, page->z.ptr, page->y.ptr, page->dy_dz.ptr, n_id);
+}
+
+static void _af_relu(g_page_t *page, int n_id) {
+    _af_relu_at(page->af_args, page->z.ptr, page->y.ptr, page->dy_dz.ptr, n_id);
+}
+
+static void _af_leaky_relu(g_page_t *page, int n_id) {
+    _af_leaky_relu_at(page->af_args, page->z.ptr, page->y.ptr, page->dy_dz.ptr, n_id);
+}
+
+static void _af_prelu(g_page_t *page, int n_id) {
+    _af_prelu_at(page->af_args, page->z.ptr, page->y.ptr, page->dy_dz.ptr, n_id);
+}
+
+static void _af_swish(g_page_t *page, int n_id) {
+    _af_swish_at(page->af_args, page->z.ptr, page->y.ptr, page->dy_dz.ptr, n_id);
+}
+
+static void _af_elu(g_page_t *page, int n_id) {
+    _af_elu_at(page->af_args, page->z.ptr, page->y.ptr, page->dy_dz.ptr, n_id);
+}
+
+static void _af_softplus(g_page_t *page, int n_id) {
+    _af_softplus_at(page->af_args, page->z.ptr, page->y.ptr, page->dy_dz.ptr, n_id);
+}
+
+static void _af_gelu(g_page_t *page, int n_id) {
+    _af_gelu_at(page->af_args, page->z.ptr, page->y.ptr, page->dy_dz.ptr, n_id);
+}
+
+static void _af_hard_swish(g_page_t *page, int n_id) {
+    _af_hard_swish_at(page->af_args, page->z.ptr, page->y.ptr, page->dy_dz.ptr, n_id);
+}
+
+static void _af_sigmoid(g_page_t *page, int n_id) {
+    _af_sigmoid_at(page->af_args, page->z.ptr, page->y.ptr, page->dy_dz.ptr, n_id);
+}
+
+static void _af_softmax(g_page_t *page, int n_id) {
+    _af_softmax_at(page->af_args, page->z.ptr, page->y.ptr, page->dy_dz.ptr, n_id);
+}
+
+// -----------------------------------------------------------------------------
+// SECTION: batch callbacks
+
+static void _af_linear_batch(g_act_func_args_t args, const float *z, float *y, float *dy_dz, int n) {
+    for (int i = 0; i < n; ++i) {
+        _af_linear_at(args, z, y, dy_dz, i);
+    }
+}
+
+static void _af_tanh_batch(g_act_func_args_t args, const float *z, float *y, float *dy_dz, int n) {
+    for (int i = 0; i < n; ++i) {
+        _af_tanh_at(args, z, y, dy_dz, i);
+    }
+}
+
+static void _af_relu_batch(g_act_func_args_t args, const float *z, float *y, float *dy_dz, int n) {
+    for (int i = 0; i < n; ++i) {
+        _af_relu_at(args, z, y, dy_dz, i);
+    }
+}
+
+static void _af_leaky_relu_batch(g_act_func_args_t args, const float *z, float *y, float *dy_dz, int n) {
+    for (int i = 0; i < n; ++i) {
+        _af_leaky_relu_at(args, z, y, dy_dz, i);
+    }
+}
+
+static void _af_prelu_batch(g_act_func_args_t args, const float *z, float *y, float *dy_dz, int n) {
+    for (int i = 0; i < n; ++i) {
+        _af_prelu_at(args, z, y, dy_dz, i);
+    }
+}
+
+static void _af_swish_batch(g_act_func_args_t args, const float *z, float *y, float *dy_dz, int n) {
+    for (int i = 0; i < n; ++i) {
+        _af_swish_at(args, z, y, dy_dz, i);
+    }
+}
+
+static void _af_elu_batch(g_act_func_args_t args, const float *z, float *y, float *dy_dz, int n) {
+    for (int i = 0; i < n; ++i) {
+        _af_elu_at(args, z, y, dy_dz, i);
+    }
+}
+
+static void _af_softplus_batch(g_act_func_args_t args, const float *z, float *y, float *dy_dz, int n) {
+    for (int i = 0; i < n; ++i) {
+        _af_softplus_at(args, z, y, dy_dz, i);
+    }
+}
+
+static void _af_gelu_batch(g_act_func_args_t args, const float *z, float *y, float *dy_dz, int n) {
+    for (int i = 0; i < n; ++i) {
+        _af_gelu_at(args, z, y, dy_dz, i);
+    }
+}
+
+static void _af_hard_swish_batch(g_act_func_args_t args, const float *z, float *y, float *dy_dz, int n) {
+    for (int i = 0; i < n; ++i) {
+        _af_hard_swish_at(args, z, y, dy_dz, i);
+    }
+}
+
+static void _af_sigmoid_batch(g_act_func_args_t args, const float *z, float *y, float *dy_dz, int n) {
+    for (int i = 0; i < n; ++i) {
+        _af_sigmoid_at(args, z, y, dy_dz, i);
+    }
+}
+
+static void _af_softmax_batch(g_act_func_args_t args, const float *z, float *y, float *dy_dz, int n) {
+    for (int i = 0; i < n; ++i) {
+        _af_softmax_at(args, z, y, dy_dz, i);
+    }
+}
+
+// -----------------------------------------------------------------------------
+// SECTION: batch lookup
+
+typedef struct _af_batch_entry_t {
+    g_act_func_alone_call_t alone;
+    g_act_func_batch_call_t batch;
+} _af_batch_entry_t;
+
+static const _af_batch_entry_t _af_batch_map[] = {
+    {_af_linear,     _af_linear_batch    },
+    {_af_tanh,       _af_tanh_batch      },
+    {_af_relu,       _af_relu_batch      },
+    {_af_leaky_relu, _af_leaky_relu_batch},
+    {_af_prelu,      _af_prelu_batch     },
+    {_af_swish,      _af_swish_batch     },
+    {_af_elu,        _af_elu_batch       },
+    {_af_softplus,   _af_softplus_batch  },
+    {_af_gelu,       _af_gelu_batch      },
+    {_af_hard_swish, _af_hard_swish_batch},
+    {_af_sigmoid,    _af_sigmoid_batch   },
+    {_af_softmax,    _af_softmax_batch   },
+};
+
+static g_act_func_batch_call_t _af_batch_for(g_act_func_alone_call_t alone) {
+    const size_t count = sizeof(_af_batch_map) / sizeof(_af_batch_map[0]);
+
+    for (size_t i = 0; i < count; ++i) {
+        if (_af_batch_map[i].alone == alone) {
+            return _af_batch_map[i].batch;
+        }
+    }
+
+    return NULL;
 }
 
 // -----------------------------------------------------------------------------
 // SECTION: public API
 
-g_act_func_call_t g_act_func_resolve(g_act_func_type_t af_type) {
-    g_act_func_call_t rvalue = NULL;
+g_act_func_alone_call_t g_act_func_resolve(g_act_func_type_t af_type) {
+    g_act_func_alone_call_t rvalue = NULL;
 
     switch (af_type) {
         case LINEAR: {
@@ -397,9 +390,10 @@ g_act_func_call_t g_act_func_resolve(g_act_func_type_t af_type) {
 /**
  * @brief Apply an activation callback to a flat output buffer.
  *
- * Builds a temporary page view over the flat buffers and dispatches to the
- * resolved activation callback. Used by convolution layers so they do not
- * need to know the layout of g_page_t.
+ * Uses the built-in batch fast path when @p af_call was resolved by
+ * g_act_func_resolve(); custom callbacks fall back to the original per-element
+ * temporary-page dispatch. Used by convolution layers so they do not need to
+ * know the layout of g_page_t.
  *
  * @param[in]     af_call  Resolved activation callback (non-NULL).
  * @param[in]     af_args  Activation arguments (LEAKY_RELU/ELU alpha).
@@ -408,8 +402,15 @@ g_act_func_call_t g_act_func_resolve(g_act_func_type_t af_type) {
  * @param[in,out] dy_dz    Derivative buffer, @p n elements.
  * @param[in]     n        Number of elements (must be > 0).
  */
-void g_act_func_apply(g_act_func_call_t af_call, g_act_func_args_t af_args, float *z, float *y, float *dy_dz, int n) {
+void g_act_func_apply(g_act_func_alone_call_t af_call, g_act_func_args_t af_args, float *z, float *y, float *dy_dz, int n) {
     if ((af_call == NULL) || (z == NULL) || (y == NULL) || (dy_dz == NULL) || (n <= 0)) {
+        return;
+    }
+
+    const g_act_func_batch_call_t batch = _af_batch_for(af_call);
+
+    if (batch != NULL) {
+        batch(af_args, z, y, dy_dz, n);
         return;
     }
 
@@ -426,6 +427,36 @@ void g_act_func_apply(g_act_func_call_t af_call, g_act_func_args_t af_args, floa
 
     for (int i = 0; i < n; ++i) {
         af_call(&page, i);
+    }
+}
+
+/**
+ * @brief Apply a page's activation callback to @p n elements.
+ *
+ * Uses the built-in batch fast path when @c page->af_call was resolved by
+ * g_act_func_resolve(); custom callbacks fall back to the original per-neuron
+ * loop with the real page pointer.
+ *
+ * @param[in,out] page  Page owning the @c z/@c y/@c dy_dz buffers.
+ * @param[in]     n     Number of elements to process (must be > 0).
+ *
+ * @note No-op if @p page, @c page->af_call, or any buffer is NULL, or @p n <= 0.
+ */
+void g_act_func_apply_page(g_page_t *page, int n) {
+    if ((page == NULL) || (page->af_call == NULL) || (page->z.ptr == NULL) || (page->y.ptr == NULL) ||
+        (page->dy_dz.ptr == NULL) || (n <= 0)) {
+        return;
+    }
+
+    const g_act_func_batch_call_t batch = _af_batch_for(page->af_call);
+
+    if (batch != NULL) {
+        batch(page->af_args, page->z.ptr, page->y.ptr, page->dy_dz.ptr, n);
+        return;
+    }
+
+    for (int i = 0; i < n; ++i) {
+        page->af_call(page, i);
     }
 }
 

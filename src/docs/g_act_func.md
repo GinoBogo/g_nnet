@@ -11,8 +11,15 @@ outside of a `g_neuron_t` or `g_layer_t` context (for example, from a
 convolution layer that keeps flat buffers).
 
 ## Main functions
-- `g_act_func_resolve(...)`: maps a `g_act_func_type_t` to its callback.
+- `g_act_func_resolve(...)`: maps a `g_act_func_type_t` to its `g_act_func_alone_call_t` callback.
 - `g_act_func_apply(...)`: applies a resolved callback to flat z/y/dy_dz buffers.
+  Built-in callbacks use an internal batch fast path; custom callbacks keep the
+  per-element dispatch path.
+- `g_act_func_apply_page(...)`: applies a page's activation callback to `n`
+  elements, using the same built-in batch fast path and a per-neuron fallback
+  for custom callbacks.
+
+The callback typedef is `g_act_func_alone_call_t`.
 
 ## Activation types
 Defined in `g_page.h` (`g_act_func_type_t`):
@@ -29,7 +36,7 @@ g_page_t  *p    = &pages.ptr[0];
 
 /* page buffers already set up, af_type already chosen */
 
-g_act_func_call_t af_call = g_act_func_resolve(p->af_type);
+g_act_func_alone_call_t af_call = g_act_func_resolve(p->af_type);
 if (af_call != NULL) {
     g_act_func_apply(af_call, p->af_args, p->z.ptr, p->y.ptr, p->dy_dz.ptr, p->y.len);
 }

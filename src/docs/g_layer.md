@@ -35,7 +35,9 @@ Most users will use `g_mlp` instead. `g_mlp` manages several layers for you.
 - `Destroy(...)`: resets layer/neuron state. It does **not** free caller memory.
 - `Init_Weights(...)`: sets starting weights.
 - `Get_Weights(...)` / `Set_Weights(...)`: copy or replace this layer's weights.
-- `Step_Forward(...)`: computes `z`, then `y` (activation) for all neurons.
+- `Step_Forward(...)`: computes `z` for all neurons, then applies the activation
+  to the whole layer via `g_act_func_apply_page(...)` (built-in batch fast path,
+  custom callback fallback).
 - `Step_Errors(...)`: computes input-side error from the next layer.
 - `Step_Adjust(...)`: adjusts learning rate using gradient size.
 - `Step_Backward(...)`: applies the weight update.

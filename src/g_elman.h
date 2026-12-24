@@ -16,7 +16,7 @@
 #include <stdbool.h> // bool
 #include <stdint.h>  // uint32_t
 
-#include "g_act_func.h"  // g_act_func_type_t, g_act_func_call_t, g_act_func_args_t
+#include "g_act_func.h"  // g_act_func_type_t, g_act_func_alone_call_t, g_act_func_args_t
 #include "g_container.h" // f_vector_t, f_matrix_t
 
 /**
@@ -119,8 +119,8 @@ typedef struct g_elman_t {
     // training configuration
     g_act_func_type_t act_h_type; ///< Hidden activation type.
     g_act_func_type_t act_y_type; ///< Output activation type.
-    g_act_func_call_t act_h_call; ///< Resolved hidden activation callback.
-    g_act_func_call_t act_y_call; ///< Resolved output activation callback.
+    g_act_func_alone_call_t act_h_call; ///< Resolved hidden activation callback.
+    g_act_func_alone_call_t act_y_call; ///< Resolved output activation callback.
     g_act_func_args_t act_h_args; ///< Hidden activation arguments.
     g_act_func_args_t act_y_args; ///< Output activation arguments.
 

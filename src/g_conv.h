@@ -14,7 +14,7 @@
 
 #include <stdbool.h> // bool
 
-#include "g_act_func.h"  // g_act_func_type_t, g_act_func_call_t, g_act_func_args_t
+#include "g_act_func.h"  // g_act_func_type_t, g_act_func_alone_call_t, g_act_func_args_t
 #include "g_container.h" // f_tensor_t, f_vector_t
 
 /**
@@ -92,7 +92,7 @@ typedef struct g_conv_t {
     // activation
     g_act_func_type_t af_type; ///< Elementwise activation type.
     g_act_func_args_t af_args; ///< Activation arguments (for example alpha).
-    g_act_func_call_t af_call; ///< Resolved by Create.
+    g_act_func_alone_call_t af_call; ///< Resolved by Create.
 
     // learning-rate state (same heuristic as g_layer)
     float lr;  ///< Learning rate (adjusted by Step_Adjust).

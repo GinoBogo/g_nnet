@@ -701,8 +701,8 @@ static bool Create(struct g_elman_t *self) {
     }
 
     if (rvalue) {
-        const g_act_func_call_t call_h = g_act_func_resolve(self->act_h_type);
-        const g_act_func_call_t call_y = g_act_func_resolve(self->act_y_type);
+        const g_act_func_alone_call_t call_h = g_act_func_resolve(self->act_h_type);
+        const g_act_func_alone_call_t call_y = g_act_func_resolve(self->act_y_type);
 
         rvalue = (call_h != NULL) && (call_y != NULL);
 

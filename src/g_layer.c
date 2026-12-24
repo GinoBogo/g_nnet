@@ -527,9 +527,7 @@ static void Step_Forward(struct g_layer_t *self) {
             // Keep the caller's len: only ptr[0]/ptr[1] are layer scratch.
         }
 
-        for (int j = 0; j < P; ++j) {
-            neuron[j].Step_Forward_Y(&neuron[j]);
-        }
+        g_act_func_apply_page(self->page, P);
 
         self->_fwd_done = true;
         self->_err_done = false;

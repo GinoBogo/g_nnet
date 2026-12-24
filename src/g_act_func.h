@@ -58,7 +58,7 @@ typedef enum g_act_func_type_t {
  * @param[in] page  Page owning the @c z/@c y/@c dy_dz buffers.
  * @param[in] n_id  Neuron index within the page.
  */
-typedef void (*g_act_func_call_t)(struct g_page_t *page, int n_id);
+typedef void (*g_act_func_alone_call_t)(struct g_page_t *page, int n_id);
 
 /**
  * @brief Activation-function argument buffer view.
@@ -78,7 +78,7 @@ typedef struct g_act_func_args_t {
  * @return The activation callback for @p af_type, or NULL for UNKNOWN /
  *         out-of-range activation types (no silent fallback).
  */
-extern g_act_func_call_t g_act_func_resolve(g_act_func_type_t af_type);
+extern g_act_func_alone_call_t g_act_func_resolve(g_act_func_type_t af_type);
 
 /**
  * @brief Apply an activation callback to a flat output buffer.
@@ -86,7 +86,8 @@ extern g_act_func_call_t g_act_func_resolve(g_act_func_type_t af_type);
  * Elementwise helper for modules that keep their own flat z/y/dy_dz buffers
  * (for example convolution layers) and want the same activation math as
  * neurons without building a g_neuron_t. A temporary page view is built
- * internally, so callers never touch g_page_t internals.
+ * internally, so callers never touch g_page_t internals. Built-in callbacks use
+ * the batch fast path; custom callbacks use the temporary page view.
  *
  * @param[in]     af_call  Resolved activation callback (non-NULL).
  * @param[in]     af_args  Activation arguments (LEAKY_RELU/ELU alpha).
@@ -97,7 +98,20 @@ extern g_act_func_call_t g_act_func_resolve(g_act_func_type_t af_type);
  *
  * @note No-op if @p af_call is NULL or any buffer is NULL.
  */
-extern void g_act_func_apply(g_act_func_call_t af_call, g_act_func_args_t af_args, float *z, float *y, float *dy_dz, int n);
+extern void g_act_func_apply(g_act_func_alone_call_t af_call, g_act_func_args_t af_args, float *z, float *y, float *dy_dz, int n);
+
+/**
+ * @brief Apply a page's activation callback to @p n elements.
+ *
+ * Uses the built-in batch fast path for resolved activation callbacks and
+ * falls back to the per-neuron loop for custom callbacks.
+ *
+ * @param[in,out] page  Page owning the @c z/@c y/@c dy_dz buffers.
+ * @param[in]     n     Number of elements to process (must be > 0).
+ *
+ * @note No-op if @p page, @c page->af_call, or any buffer is NULL, or @p n <= 0.
+ */
+extern void g_act_func_apply_page(struct g_page_t *page, int n);
 
 #endif // G_ACT_FUNC_H
 
