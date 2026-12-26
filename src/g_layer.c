@@ -594,6 +594,8 @@ static void Step_Forward(struct g_layer_t *self) {
  *
  * @note No-op unless both layers are safe and forwarded (@c _fwd_done), or
  *       their error buffers are NULL. Weight rows resolving to NULL contribute 0.
+ * @note @c self->page and @c next->page buffers must be mutually disjoint (as
+ *       g_mlp.Check guarantees); the restrict-qualified locals below rely on it.
  */
 static void Step_Errors(struct g_layer_t *self, struct g_layer_t *next) {
     if ((self != NULL) && self->_is_safe) {
@@ -625,19 +627,29 @@ static void Step_Errors(struct g_layer_t *self, struct g_layer_t *next) {
                 }
             }
 
+            // Optimization: i-outer / j-inner AXPY over contiguous weight rows
+            // (hoists f_matrix_row and dE_dz_i; restrict enables inner-loop
+            // vectorization).
+            float *restrict out       = dE_dy_k0;
+            const float *restrict de1 = dE_dy_k1;
+            const float *restrict dz1 = dy_dz_k1;
+            const float *restrict y1  = next->page->y.ptr;
+
             for (int j = 0; j < P0; ++j) {
-                dE_dy_k0[j] = 0.0f;
+                out[j] = 0.0f;
+            }
 
-                for (int i = 0; i < P1; ++i) {
-                    float *Wi = f_matrix_row(&next->page->w, i);
+            for (int i = 0; i < P1; ++i) {
+                float *restrict Wi = f_matrix_row(&next->page->w, i);
 
-                    if (Wi == NULL) {
-                        continue;
-                    }
+                if (Wi == NULL) {
+                    continue;
+                }
 
-                    const float dE_dz_i = is_softmax ? (next->page->y.ptr[i] * (dE_dy_k1[i] - softmax_sum)) : (dE_dy_k1[i] * dy_dz_k1[i]);
+                const float dE_dz_i = is_softmax ? (y1[i] * (de1[i] - softmax_sum)) : (de1[i] * dz1[i]);
 
-                    dE_dy_k0[j] += dE_dz_i * Wi[j];
+                for (int j = 0; j < P0; ++j) {
+                    out[j] += dE_dz_i * Wi[j];
                 }
             }
 
