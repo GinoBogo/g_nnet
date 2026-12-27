@@ -1,0 +1,16 @@
+{
+  "type": "rnn-layout",
+  "version": 1,
+  "task": "regression",
+  "loss": "auto",
+  "seq_len": 16,
+  "active_len": 16,
+  "momentum": 0.0,
+  "lr_decay": 1.0,
+  "lr_multiplier": 1.0,
+  "layers": [
+    {"in_size": 1, "hidden_size": 16, "out_size": 16, "act_h": "TANH", "act_y": "TANH", "af_h_args": [0.0], "af_y_args": [0.0], "lr": 0.01, "lr_base": 0.01, "lr_decay": 1.0, "lr_multiplier": 1.0, "momentum": 0.0},
+    {"in_size": 16, "hidden_size": 8, "out_size": 1, "act_h": "TANH", "act_y": "LINEAR", "af_h_args": [0.0], "af_y_args": [0.0], "lr": 0.01, "lr_base": 0.01, "lr_decay": 1.0, "lr_multiplier": 1.0, "momentum": 0.0}
+  ],
+  "dense": null
+}
