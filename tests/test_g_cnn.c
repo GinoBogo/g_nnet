@@ -1211,6 +1211,42 @@ static void test_cnn_dense_resources_validation(void) {
     hybrid_fixture_free(&f);
 }
 
+static void test_cnn_stage_page_aliasing(void) {
+    HybridFixture f;
+
+    CHECK(hybrid_fixture_create(&f), "cnn alias: fixture");
+    CHECK(f.pool.y.ptr == f.pages[0].x.ptr, "cnn alias: intended last y/page x alias");
+
+    // Intended last-stage y / first-page x alias remains accepted.
+    CHECK(f.cnn.Check(&f.cnn, f.stages, 2, &f.pages_wrap), "cnn alias: intended y/x alias accepted");
+
+    // Exact overlap: last stage de_dy aliases pages[0].de_dy.
+    {
+        float *saved     = f.pool.de_dy.ptr;
+        f.pool.de_dy.ptr = f.pages[0].de_dy.ptr;
+
+        CHECK(!f.cnn.Check(&f.cnn, f.stages, 2, &f.pages_wrap), "cnn alias: stage de_dy/page de_dy overlap rejected");
+        CHECK(!f.cnn.Create(&f.cnn, f.stages, 2, &f.pages_wrap), "cnn alias: Create rejects stage/page overlap");
+        CHECK(f.cnn._is_safe, "cnn alias: old runner intact after rejected Create");
+
+        f.pool.de_dy.ptr = saved;
+    }
+
+    // Offset overlap: last stage de_dy sits inside pages[0].w.
+    {
+        float *saved     = f.pool.de_dy.ptr;
+        f.pool.de_dy.ptr = f.pages[0].w.ptr + 1;
+
+        CHECK(!f.cnn.Check(&f.cnn, f.stages, 2, &f.pages_wrap), "cnn alias: offset stage/page overlap rejected");
+
+        f.pool.de_dy.ptr = saved;
+    }
+
+    CHECK(f.cnn.Check(&f.cnn, f.stages, 2, &f.pages_wrap), "cnn alias: restored fixture accepted");
+    f.cnn.Destroy(&f.cnn);
+    hybrid_fixture_free(&f);
+}
+
 static void test_conv_momentum(void) {
     ConvFixture f;
 
@@ -1521,6 +1557,7 @@ int main(void) {
     test_pool_validation();
     test_hybrid_model();
     test_cnn_dense_resources_validation();
+    test_cnn_stage_page_aliasing();
     test_conv_momentum();
     test_conv_momentum_validation();
     test_cnn_conv_lr_schedule();

@@ -614,11 +614,17 @@ static void Step_Errors(struct g_mlp_t *self, f_vector_t *actual_outputs) {
                     // CE: seed dE/dy = -target / y; the layer softmax Jacobian
                     // then yields the exact dE/dz = y - target.
 
-                    for (int j = 0; j < P; ++j) {
-                        if (self->loss_type == LOSS_CROSS_ENTROPY) {
-                            dE_dy_L[j] = (Y_L[j] > 0.0f) ? (-actual_outputs->ptr[j] / Y_L[j]) : 0.0f;
-                        } else {
-                            dE_dy_L[j] = 2.0f * (Y_L[j] - actual_outputs->ptr[j]);
+                    const float *restrict Y = Y_L;
+                    const float *targ       = actual_outputs->ptr; // NOT restrict: caller buffer
+                    float *restrict dE      = dE_dy_L;
+
+                    if (self->loss_type == LOSS_CROSS_ENTROPY) {
+                        for (int j = 0; j < P; ++j) {
+                            dE[j] = (Y[j] > 0.0f) ? (-targ[j] / Y[j]) : 0.0f;
+                        }
+                    } else {
+                        for (int j = 0; j < P; ++j) {
+                            dE[j] = 2.0f * (Y[j] - targ[j]);
                         }
                     }
 

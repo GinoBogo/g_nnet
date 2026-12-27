@@ -251,28 +251,37 @@ static bool _dense_input_grad(const g_page_t *page, float *out) {
         float      softmax_sum = 0.0f;
 
         if (is_softmax) {
+            const float *restrict de = page->de_dy.ptr;
+            const float *restrict y  = page->y.ptr;
+
             for (int j = 0; j < P; ++j) {
-                softmax_sum += page->de_dy.ptr[j] * page->y.ptr[j];
+                softmax_sum += de[j] * y[j];
             }
         }
 
         for (int i = 0; i < N; ++i) {
-            float acc = 0.0f;
+            out[i] = 0.0f;
+        }
 
-            for (int j = 0; j < P; ++j) {
-                float *Wj = f_matrix_row(&page->w, j);
+        const int    w_col  = page->w.col;
+        const int    w_row  = page->w.row;
+        const float *w_base = page->w.ptr;
 
-                if (Wj == NULL) {
-                    continue;
-                }
+        // Preserve f_matrix_row semantics: NULL ptr / non-positive col -> no rows.
+        const int rows = ((w_base != NULL) && (w_col > 0) && (w_row > 0)) ? ((w_row < P) ? w_row : P) : 0;
 
-                const float dE_dz =
-                    is_softmax ? (page->y.ptr[j] * (page->de_dy.ptr[j] - softmax_sum)) : (page->de_dy.ptr[j] * page->dy_dz.ptr[j]);
+        const float *restrict y_p  = page->y.ptr;
+        const float *restrict de_p = page->de_dy.ptr;
+        const float *restrict dz_p = page->dy_dz.ptr;
+        float *restrict dst        = out;
 
-                acc += dE_dz * Wj[i];
+        for (int j = 0; j < rows; ++j) {
+            const float *restrict Wj = w_base + (j * w_col);
+            const float dE_dz        = is_softmax ? (y_p[j] * (de_p[j] - softmax_sum)) : (de_p[j] * dz_p[j]);
+
+            for (int i = 0; i < N; ++i) {
+                dst[i] += dE_dz * Wj[i];
             }
-
-            out[i] = acc;
         }
     }
 

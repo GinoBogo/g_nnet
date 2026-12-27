@@ -31,6 +31,22 @@ typedef struct _stage_ref_t {
     f_tensor_t *de_dx;
 } _stage_ref_t;
 
+/**
+ * @brief Byte-range descriptor for one caller-owned stage buffer.
+ */
+typedef struct _buf_ref_t {
+    const void *ptr;
+    size_t      bytes;
+    int         field;
+} _buf_ref_t;
+
+enum {
+    _ST_F_OTHER = 0,
+    _ST_F_Y
+};
+
+#define _STAGE_BUF_MAX 10
+
 // -----------------------------------------------------------------------------
 // SECTION: local helpers
 
@@ -127,28 +143,37 @@ static bool _dense_input_grad(const g_page_t *page, float *out) {
         float      softmax_sum = 0.0f;
 
         if (is_softmax) {
+            const float *restrict de = page->de_dy.ptr;
+            const float *restrict y  = page->y.ptr;
+
             for (int j = 0; j < P; ++j) {
-                softmax_sum += page->de_dy.ptr[j] * page->y.ptr[j];
+                softmax_sum += de[j] * y[j];
             }
         }
 
         for (int i = 0; i < N; ++i) {
-            float acc = 0.0f;
+            out[i] = 0.0f;
+        }
 
-            for (int j = 0; j < P; ++j) {
-                float *Wj = f_matrix_row(&page->w, j);
+        const int    w_col  = page->w.col;
+        const int    w_row  = page->w.row;
+        const float *w_base = page->w.ptr;
 
-                if (Wj == NULL) {
-                    continue;
-                }
+        // Preserve f_matrix_row semantics: NULL ptr / non-positive col -> no rows.
+        const int rows = ((w_base != NULL) && (w_col > 0) && (w_row > 0)) ? ((w_row < P) ? w_row : P) : 0;
 
-                const float dE_dz =
-                    is_softmax ? (page->y.ptr[j] * (page->de_dy.ptr[j] - softmax_sum)) : (page->de_dy.ptr[j] * page->dy_dz.ptr[j]);
+        const float *restrict y_p  = page->y.ptr;
+        const float *restrict de_p = page->de_dy.ptr;
+        const float *restrict dz_p = page->dy_dz.ptr;
+        float *restrict dst        = out;
 
-                acc += dE_dz * Wj[i];
+        for (int j = 0; j < rows; ++j) {
+            const float *restrict Wj = w_base + (j * w_col);
+            const float dE_dz        = is_softmax ? (y_p[j] * (de_p[j] - softmax_sum)) : (de_p[j] * dz_p[j]);
+
+            for (int i = 0; i < N; ++i) {
+                dst[i] += dE_dz * Wj[i];
             }
-
-            out[i] = acc;
         }
     }
 
@@ -377,6 +402,100 @@ static bool _page_bytes_overlap(const void *ptr, size_t n_bytes, const g_page_t 
              _ranges_overlap(ptr , n_bytes , page->velocity.ptr, _matrix_bytes(page->velocity.row, page->velocity.col)) ||
              _ranges_overlap(ptr , n_bytes , page->af_args.ptr , _float_bytes(page->af_args.len));
     // clang-format on
+
+    return rvalue;
+}
+
+/**
+ * @brief Append a non-empty byte-range descriptor to a stage buffer list.
+ *
+ * @param[out] bufs   Destination descriptor array.
+ * @param[in,out] n   Current entry count; incremented on append.
+ * @param[in]  max    Capacity of @p bufs.
+ * @param[in]  ptr    Buffer pointer (NULL skips the append).
+ * @param[in]  bytes  Buffer byte length (0 skips the append).
+ * @param[in]  field  Field tag used to recognize intended aliases.
+ */
+static void _buf_add(_buf_ref_t *bufs, int *n, int max, const void *ptr, size_t bytes, int field) {
+    if ((bufs != NULL) && (n != NULL) && (ptr != NULL) && (bytes > 0) && (*n < max)) {
+        bufs[*n].ptr   = ptr;
+        bufs[*n].bytes = bytes;
+        bufs[*n].field = field;
+        (*n)++;
+    }
+}
+
+/**
+ * @brief Collect every non-empty buffer view owned by one CNN stage.
+ *
+ * Convolution stages contribute all tensors, parameters, momentum, velocity
+ * and activation arguments; pooling stages contribute tensors and argmax.
+ *
+ * @param[in]  stage  Stage descriptor to inspect.
+ * @param[out] bufs   Destination descriptor array.
+ * @param[in]  max    Capacity of @p bufs.
+ * @return Number of descriptors appended.
+ */
+static int _stage_bufs(const g_cnn_stage_t *stage, _buf_ref_t *bufs, int max) {
+    int n = 0;
+
+    if ((stage == NULL) || (bufs == NULL) || (max <= 0)) {
+        return 0;
+    }
+
+    if ((stage->kind == G_CNN_CONV) && (stage->u.conv != NULL) && stage->u.conv->_is_safe) {
+        const g_conv_t *conv = stage->u.conv;
+
+        _buf_add(bufs, &n, max, conv->x.ptr, _tensor_bytes(&conv->x), _ST_F_OTHER);
+        _buf_add(bufs, &n, max, conv->z.ptr, _tensor_bytes(&conv->z), _ST_F_OTHER);
+        _buf_add(bufs, &n, max, conv->y.ptr, _tensor_bytes(&conv->y), _ST_F_Y);
+        _buf_add(bufs, &n, max, conv->dy_dz.ptr, _tensor_bytes(&conv->dy_dz), _ST_F_OTHER);
+        _buf_add(bufs, &n, max, conv->de_dy.ptr, _tensor_bytes(&conv->de_dy), _ST_F_OTHER);
+        _buf_add(bufs, &n, max, conv->de_dx.ptr, _tensor_bytes(&conv->de_dx), _ST_F_OTHER);
+        _buf_add(bufs, &n, max, conv->w.ptr, _float_bytes(conv->w.len), _ST_F_OTHER);
+        _buf_add(bufs, &n, max, conv->b.ptr, _float_bytes(conv->b.len), _ST_F_OTHER);
+        _buf_add(bufs, &n, max, conv->velocity.ptr, _float_bytes(conv->velocity.len), _ST_F_OTHER);
+        _buf_add(bufs, &n, max, conv->af_args.ptr, _float_bytes(conv->af_args.len), _ST_F_OTHER);
+    } else if ((stage->kind == G_CNN_POOL) && (stage->u.pool != NULL) && stage->u.pool->_is_safe) {
+        const g_pool_t *pool = stage->u.pool;
+
+        _buf_add(bufs, &n, max, pool->x.ptr, _tensor_bytes(&pool->x), _ST_F_OTHER);
+        _buf_add(bufs, &n, max, pool->y.ptr, _tensor_bytes(&pool->y), _ST_F_Y);
+        _buf_add(bufs, &n, max, pool->de_dy.ptr, _tensor_bytes(&pool->de_dy), _ST_F_OTHER);
+        _buf_add(bufs, &n, max, pool->de_dx.ptr, _tensor_bytes(&pool->de_dx), _ST_F_OTHER);
+
+        if ((pool->argmax != NULL) && (pool->in_c > 0) && (pool->out_h > 0) && (pool->out_w > 0)) {
+            const size_t bytes = (size_t)pool->in_c * (size_t)pool->out_h * (size_t)pool->out_w * sizeof(int);
+
+            _buf_add(bufs, &n, max, pool->argmax, bytes, _ST_F_OTHER);
+        }
+    }
+
+    return n;
+}
+
+/**
+ * @brief Check one stage buffer against all dense page buffers.
+ *
+ * Only the exact last-stage @c y / first-page @c x alias is permitted when
+ * @p allow_x_alias is true; any other byte-range overlap is a conflict.
+ *
+ * @param[in] buf           Stage buffer descriptor.
+ * @param[in] page          Dense page to test.
+ * @param[in] allow_x_alias True for the intended last-stage/page0 y/x alias.
+ * @return true if @p buf overlaps any page buffer not covered by the alias.
+ */
+static bool _stage_page_conflict(const _buf_ref_t *buf, const g_page_t *page, bool allow_x_alias) {
+    bool rvalue = false;
+
+    if ((buf != NULL) && (page != NULL) && (buf->ptr != NULL) && (buf->bytes > 0)) {
+        if (_page_bytes_overlap(buf->ptr, buf->bytes, page)) {
+            const bool intended = allow_x_alias && (buf->field == _ST_F_Y) && (page->x.ptr != NULL) && (buf->ptr == page->x.ptr) &&
+                                  (buf->bytes == _float_bytes(page->x.len));
+
+            rvalue = !intended;
+        }
+    }
 
     return rvalue;
 }
@@ -879,6 +998,28 @@ static bool Check(const struct g_cnn_t *self, g_cnn_stage_t *stages, int stages_
                                 rvalue = false;
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+
+    if (rvalue && (pages != NULL) && (pages->ptr != NULL)) {
+        // Reject unintended sharing between stage buffers and dense pages:
+        // only the exact last-stage y / first-page x alias is permitted.
+        const int S = stages_len;
+        const int P = pages->len;
+
+        for (int k = 0; rvalue && (k < S); ++k) {
+            _buf_ref_t sb[_STAGE_BUF_MAX];
+            const int  ns = _stage_bufs(&stages[k], sb, _STAGE_BUF_MAX);
+
+            for (int p = 0; rvalue && (p < P); ++p) {
+                const bool allow_alias = (k == (S - 1)) && (p == 0);
+
+                for (int b = 0; rvalue && (b < ns); ++b) {
+                    if (_stage_page_conflict(&sb[b], &pages->ptr[p], allow_alias)) {
+                        rvalue = false;
                     }
                 }
             }

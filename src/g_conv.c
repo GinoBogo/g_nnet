@@ -23,6 +23,9 @@
 // -----------------------------------------------------------------------------
 // SECTION: local helpers
 
+// Kx block size for the Step_Backward fast path (fixed local accumulators).
+#define _CONV_BWD_KX_BLOCK 8
+
 /**
  * @brief Clear a convolution layer's data fields, flags and safety state.
  *
@@ -151,6 +154,24 @@ static int _out_dim(int in, int k, int pad, int stride) {
     }
 
     return rvalue;
+}
+
+/**
+ * @brief Check whether the layer uses unit stride with no padding and valid
+ *        full-correlation output dimensions.
+ *
+ * When true, every fast-path kernel offset stays inside the input tensor, so
+ * per-position bounds checks can be omitted.
+ *
+ * @param[in] self  Convolution layer to test; must be non-NULL.
+ * @return true if the fast-path geometry applies.
+ */
+static inline bool _use_unit_stride_nopad(const g_conv_t *self) {
+    return (self->ph == 0) && (self->pw == 0) &&           //
+           (self->sh == 1) && (self->sw == 1) &&           //
+           (self->out_h == (self->in_h - self->kh + 1)) && //
+           (self->out_w == (self->in_w - self->kw + 1)) && //
+           (self->out_h > 0) && (self->out_w > 0);
 }
 
 /**
@@ -485,36 +506,67 @@ static void Step_Forward(struct g_conv_t *self) {
             return;
         }
 
-        for (int o = 0; o < self->out_c; ++o) {
-            for (int oy = 0; oy < self->out_h; ++oy) {
-                for (int ox = 0; ox < self->out_w; ++ox) {
-                    float sum = B[o];
+        if (_use_unit_stride_nopad(self)) {
+            for (int o = 0; o < self->out_c; ++o) {
+                const float bias = B[o];
+
+                for (int oy = 0; oy < self->out_h; ++oy) {
+                    float *restrict z_row = Z + ((o * self->out_h + oy) * self->out_w);
+
+                    for (int ox = 0; ox < self->out_w; ++ox) {
+                        z_row[ox] = bias;
+                    }
 
                     for (int i = 0; i < self->in_c; ++i) {
-                        const float *Wi = W + ((o * self->in_c + i) * self->kh * self->kw);
+                        const float *w_base = W + ((o * self->in_c + i) * self->kh * self->kw);
 
                         for (int ky = 0; ky < self->kh; ++ky) {
-                            const int iy = (oy * self->sh) + ky - self->ph;
-
-                            if ((iy < 0) || (iy >= self->in_h)) {
-                                continue;
-                            }
+                            const float *restrict w_row = w_base + (ky * self->kw);
+                            const float *restrict x_row = X + ((i * self->in_h + (oy + ky)) * self->in_w);
 
                             for (int kx = 0; kx < self->kw; ++kx) {
-                                const int ix = (ox * self->sw) + kx - self->pw;
+                                const float wv = w_row[kx];
 
-                                if ((ix < 0) || (ix >= self->in_w)) {
-                                    continue;
+                                for (int ox = 0; ox < self->out_w; ++ox) {
+                                    z_row[ox] += wv * x_row[ox + kx];
                                 }
-
-                                const int x_idx = ((i * self->in_h + iy) * self->in_w) + ix;
-                                sum += Wi[(ky * self->kw) + kx] * X[x_idx];
                             }
                         }
                     }
+                }
+            }
+        } else {
+            for (int o = 0; o < self->out_c; ++o) {
+                for (int oy = 0; oy < self->out_h; ++oy) {
+                    for (int ox = 0; ox < self->out_w; ++ox) {
+                        float sum = B[o];
 
-                    const int z_idx = ((o * self->out_h + oy) * self->out_w) + ox;
-                    Z[z_idx]        = sum;
+                        for (int i = 0; i < self->in_c; ++i) {
+                            const float *Wi = W + ((o * self->in_c + i) * self->kh * self->kw);
+
+                            for (int ky = 0; ky < self->kh; ++ky) {
+                                const int iy = (oy * self->sh) + ky - self->ph;
+
+                                if ((iy < 0) || (iy >= self->in_h)) {
+                                    continue;
+                                }
+
+                                for (int kx = 0; kx < self->kw; ++kx) {
+                                    const int ix = (ox * self->sw) + kx - self->pw;
+
+                                    if ((ix < 0) || (ix >= self->in_w)) {
+                                        continue;
+                                    }
+
+                                    const int x_idx = ((i * self->in_h + iy) * self->in_w) + ix;
+                                    sum += Wi[(ky * self->kw) + kx] * X[x_idx];
+                                }
+                            }
+                        }
+
+                        const int z_idx = ((o * self->out_h + oy) * self->out_w) + ox;
+                        Z[z_idx]        = sum;
+                    }
                 }
             }
         }
@@ -554,35 +606,64 @@ static void Step_Errors(struct g_conv_t *self) {
                 dE_dx[idx] = 0.0f;
             }
 
-            for (int o = 0; o < self->out_c; ++o) {
-                for (int oy = 0; oy < self->out_h; ++oy) {
-                    for (int ox = 0; ox < self->out_w; ++ox) {
-                        const int   t     = ((o * self->out_h + oy) * self->out_w) + ox;
-                        const float dE_dz = dE_dy[t] * dY_dZ[t];
+            if (_use_unit_stride_nopad(self)) {
+                for (int o = 0; o < self->out_c; ++o) {
+                    for (int oy = 0; oy < self->out_h; ++oy) {
+                        for (int ox = 0; ox < self->out_w; ++ox) {
+                            const int   t     = ((o * self->out_h + oy) * self->out_w) + ox;
+                            const float dE_dz = dE_dy[t] * dY_dZ[t];
 
-                        if (dE_dz == 0.0f) {
-                            continue;
-                        }
+                            if (dE_dz == 0.0f) {
+                                continue;
+                            }
 
-                        for (int i = 0; i < self->in_c; ++i) {
-                            const float *Wi = W + ((o * self->in_c + i) * self->kh * self->kw);
+                            for (int i = 0; i < self->in_c; ++i) {
+                                const float *w_base = W + ((o * self->in_c + i) * self->kh * self->kw);
 
-                            for (int ky = 0; ky < self->kh; ++ky) {
-                                const int iy = (oy * self->sh) + ky - self->ph;
+                                for (int ky = 0; ky < self->kh; ++ky) {
+                                    const int iy                = oy + ky;
+                                    float *restrict dx_row      = dE_dx + ((i * self->in_h + iy) * self->in_w) + ox;
+                                    const float *restrict w_row = w_base + (ky * self->kw);
 
-                                if ((iy < 0) || (iy >= self->in_h)) {
-                                    continue;
+                                    for (int kx = 0; kx < self->kw; ++kx) {
+                                        dx_row[kx] += w_row[kx] * dE_dz;
+                                    }
                                 }
+                            }
+                        }
+                    }
+                }
+            } else {
+                for (int o = 0; o < self->out_c; ++o) {
+                    for (int oy = 0; oy < self->out_h; ++oy) {
+                        for (int ox = 0; ox < self->out_w; ++ox) {
+                            const int   t     = ((o * self->out_h + oy) * self->out_w) + ox;
+                            const float dE_dz = dE_dy[t] * dY_dZ[t];
 
-                                for (int kx = 0; kx < self->kw; ++kx) {
-                                    const int ix = (ox * self->sw) + kx - self->pw;
+                            if (dE_dz == 0.0f) {
+                                continue;
+                            }
 
-                                    if ((ix < 0) || (ix >= self->in_w)) {
+                            for (int i = 0; i < self->in_c; ++i) {
+                                const float *Wi = W + ((o * self->in_c + i) * self->kh * self->kw);
+
+                                for (int ky = 0; ky < self->kh; ++ky) {
+                                    const int iy = (oy * self->sh) + ky - self->ph;
+
+                                    if ((iy < 0) || (iy >= self->in_h)) {
                                         continue;
                                     }
 
-                                    const int x_idx = ((i * self->in_h + iy) * self->in_w) + ix;
-                                    dE_dx[x_idx] += Wi[(ky * self->kw) + kx] * dE_dz;
+                                    for (int kx = 0; kx < self->kw; ++kx) {
+                                        const int ix = (ox * self->sw) + kx - self->pw;
+
+                                        if ((ix < 0) || (ix >= self->in_w)) {
+                                            continue;
+                                        }
+
+                                        const int x_idx = ((i * self->in_h + iy) * self->in_w) + ix;
+                                        dE_dx[x_idx] += Wi[(ky * self->kw) + kx] * dE_dz;
+                                    }
                                 }
                             }
                         }
@@ -659,52 +740,132 @@ static void Step_Backward(struct g_conv_t *self) {
 
         const bool use_momentum = (V != NULL) && (self->velocity.len == self->w.len);
 
-        for (int o = 0; o < self->out_c; ++o) {
-            float bias_grad = 0.0f;
+        if (_use_unit_stride_nopad(self)) {
+            for (int o = 0; o < self->out_c; ++o) {
+                float bias_grad = 0.0f;
 
-            for (int oy = 0; oy < self->out_h; ++oy) {
-                for (int ox = 0; ox < self->out_w; ++ox) {
-                    const int t = ((o * self->out_h + oy) * self->out_w) + ox;
-                    bias_grad += dE_dy[t] * dY_dZ[t];
+                for (int oy = 0; oy < self->out_h; ++oy) {
+                    const float *restrict de_row = dE_dy + ((o * self->out_h + oy) * self->out_w);
+                    const float *restrict dz_row = dY_dZ + ((o * self->out_h + oy) * self->out_w);
+
+                    for (int ox = 0; ox < self->out_w; ++ox) {
+                        bias_grad += de_row[ox] * dz_row[ox];
+                    }
                 }
-            }
 
-            B[o] -= lr * bias_grad;
+                B[o] -= lr * bias_grad;
 
-            for (int i = 0; i < self->in_c; ++i) {
-                for (int ky = 0; ky < self->kh; ++ky) {
-                    for (int kx = 0; kx < self->kw; ++kx) {
-                        float grad = 0.0f;
+                for (int i = 0; i < self->in_c; ++i) {
+                    for (int ky = 0; ky < self->kh; ++ky) {
+                        int kx0 = 0;
 
-                        for (int oy = 0; oy < self->out_h; ++oy) {
-                            const int iy = (oy * self->sh) + ky - self->ph;
+                        // Full blocks: compute dE_dz once per output pixel and
+                        // reuse it across all kx lanes in the block.
+                        for (; kx0 <= (self->kw - _CONV_BWD_KX_BLOCK); kx0 += _CONV_BWD_KX_BLOCK) {
+                            float grad[_CONV_BWD_KX_BLOCK] = {0.0f};
 
-                            if ((iy < 0) || (iy >= self->in_h)) {
-                                continue;
+                            for (int oy = 0; oy < self->out_h; ++oy) {
+                                const float *restrict de_row = dE_dy + ((o * self->out_h + oy) * self->out_w);
+                                const float *restrict dz_row = dY_dZ + ((o * self->out_h + oy) * self->out_w);
+                                const float *restrict x_base = X + ((i * self->in_h + (oy + ky)) * self->in_w) + kx0;
+
+                                for (int ox = 0; ox < self->out_w; ++ox) {
+                                    const float dE_dz = de_row[ox] * dz_row[ox];
+
+                                    for (int k = 0; k < _CONV_BWD_KX_BLOCK; ++k) {
+                                        grad[k] += dE_dz * x_base[ox + k];
+                                    }
+                                }
                             }
 
-                            for (int ox = 0; ox < self->out_w; ++ox) {
-                                const int ix = (ox * self->sw) + kx - self->pw;
+                            for (int k = 0; k < _CONV_BWD_KX_BLOCK; ++k) {
+                                const int kx    = kx0 + k;
+                                const int w_idx = (((o * self->in_c + i) * self->kh + ky) * self->kw) + kx;
 
-                                if ((ix < 0) || (ix >= self->in_w)) {
-                                    continue;
+                                if (use_momentum) {
+                                    V[w_idx] = (self->momentum * V[w_idx]) + (lr * grad[k]);
+                                    W[w_idx] -= V[w_idx];
+                                } else {
+                                    W[w_idx] -= lr * grad[k];
                                 }
-
-                                const int   t     = ((o * self->out_h + oy) * self->out_w) + ox;
-                                const int   x_idx = ((i * self->in_h + iy) * self->in_w) + ix;
-                                const float dE_dz = dE_dy[t] * dY_dZ[t];
-
-                                grad += dE_dz * X[x_idx];
                             }
                         }
 
-                        const int w_idx = (((o * self->in_c + i) * self->kh + ky) * self->kw) + kx;
+                        // Remaining columns: keep the original single-kx loop.
+                        for (int kx = kx0; kx < self->kw; ++kx) {
+                            float grad = 0.0f;
 
-                        if (use_momentum) {
-                            V[w_idx] = (self->momentum * V[w_idx]) + (lr * grad);
-                            W[w_idx] -= V[w_idx];
-                        } else {
-                            W[w_idx] -= lr * grad;
+                            for (int oy = 0; oy < self->out_h; ++oy) {
+                                const float *restrict de_row = dE_dy + ((o * self->out_h + oy) * self->out_w);
+                                const float *restrict dz_row = dY_dZ + ((o * self->out_h + oy) * self->out_w);
+                                const float *restrict x_row  = X + ((i * self->in_h + (oy + ky)) * self->in_w) + kx;
+
+                                for (int ox = 0; ox < self->out_w; ++ox) {
+                                    const float dE_dz = de_row[ox] * dz_row[ox];
+                                    grad += dE_dz * x_row[ox];
+                                }
+                            }
+
+                            const int w_idx = (((o * self->in_c + i) * self->kh + ky) * self->kw) + kx;
+
+                            if (use_momentum) {
+                                V[w_idx] = (self->momentum * V[w_idx]) + (lr * grad);
+                                W[w_idx] -= V[w_idx];
+                            } else {
+                                W[w_idx] -= lr * grad;
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            for (int o = 0; o < self->out_c; ++o) {
+                float bias_grad = 0.0f;
+
+                for (int oy = 0; oy < self->out_h; ++oy) {
+                    for (int ox = 0; ox < self->out_w; ++ox) {
+                        const int t = ((o * self->out_h + oy) * self->out_w) + ox;
+                        bias_grad += dE_dy[t] * dY_dZ[t];
+                    }
+                }
+
+                B[o] -= lr * bias_grad;
+
+                for (int i = 0; i < self->in_c; ++i) {
+                    for (int ky = 0; ky < self->kh; ++ky) {
+                        for (int kx = 0; kx < self->kw; ++kx) {
+                            float grad = 0.0f;
+
+                            for (int oy = 0; oy < self->out_h; ++oy) {
+                                const int iy = (oy * self->sh) + ky - self->ph;
+
+                                if ((iy < 0) || (iy >= self->in_h)) {
+                                    continue;
+                                }
+
+                                for (int ox = 0; ox < self->out_w; ++ox) {
+                                    const int ix = (ox * self->sw) + kx - self->pw;
+
+                                    if ((ix < 0) || (ix >= self->in_w)) {
+                                        continue;
+                                    }
+
+                                    const int   t     = ((o * self->out_h + oy) * self->out_w) + ox;
+                                    const int   x_idx = ((i * self->in_h + iy) * self->in_w) + ix;
+                                    const float dE_dz = dE_dy[t] * dY_dZ[t];
+
+                                    grad += dE_dz * X[x_idx];
+                                }
+                            }
+
+                            const int w_idx = (((o * self->in_c + i) * self->kh + ky) * self->kw) + kx;
+
+                            if (use_momentum) {
+                                V[w_idx] = (self->momentum * V[w_idx]) + (lr * grad);
+                                W[w_idx] -= V[w_idx];
+                            } else {
+                                W[w_idx] -= lr * grad;
+                            }
                         }
                     }
                 }

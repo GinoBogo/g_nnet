@@ -879,20 +879,21 @@ static void Step_Forward(struct g_elman_t *self) {
 
         // a_t = W_ih * x_t + W_hh * h_prev + b_h
         for (int j = 0; j < H; ++j) {
-            const int row_ih = j * I;
-            const int row_hh = j * H;
-
-            float sum = self->b_h.ptr[j];
+            const float *restrict W_ih_row = self->W_ih.ptr + (j * I);
+            const float *restrict W_hh_row = self->W_hh.ptr + (j * H);
+            const float *restrict x        = x_t;
+            const float *restrict h        = self->h_prev.ptr;
+            float acc                      = self->b_h.ptr[j];
 
             for (int i = 0; i < I; ++i) {
-                sum += self->W_ih.ptr[row_ih + i] * x_t[i];
+                acc += W_ih_row[i] * x[i];
             }
 
             for (int i = 0; i < H; ++i) {
-                sum += self->W_hh.ptr[row_hh + i] * self->h_prev.ptr[i];
+                acc += W_hh_row[i] * h[i];
             }
 
-            a_t[j] = sum;
+            a_t[j] = acc;
         }
 
         // h_t = act_h(a_t), dh_da_t = act_h'(a_t)
@@ -907,15 +908,15 @@ static void Step_Forward(struct g_elman_t *self) {
         float *dyd_o_t = self->dy_do.ptr + ((size_t)t * (size_t)O);
 
         for (int k = 0; k < O; ++k) {
-            const int row_hy = k * H;
-
-            float sum = self->b_y.ptr[k];
+            const float *restrict W_hy_row = self->W_hy.ptr + (k * H);
+            const float *restrict h        = h_t;
+            float acc                      = self->b_y.ptr[k];
 
             for (int j = 0; j < H; ++j) {
-                sum += self->W_hy.ptr[row_hy + j] * h_t[j];
+                acc += W_hy_row[j] * h[j];
             }
 
-            o_t[k] = sum;
+            o_t[k] = acc;
         }
 
         // SOFTMAX scratch: ptr[0] = sum_exp, ptr[1] = Z_max
@@ -923,9 +924,7 @@ static void Step_Forward(struct g_elman_t *self) {
             float z_max = o_t[0];
 
             for (int k = 1; k < O; ++k) {
-                if (o_t[k] > z_max) {
-                    z_max = o_t[k];
-                }
+                z_max = (o_t[k] > z_max) ? o_t[k] : z_max;
             }
 
             float sum_exp = 0.0f;
@@ -1017,61 +1016,73 @@ static void Step_Errors(struct g_elman_t *self) {
         float sm_sum = 0.0f;
 
         if (softmax_out) {
+            const float *restrict de = de_t;
+            const float *restrict y  = y_t;
+
             for (int k = 0; k < O; ++k) {
-                sm_sum += de_t[k] * y_t[k];
+                sm_sum += de[k] * y[k];
             }
+        }
+
+        const float *restrict de_p  = de_t;
+        const float *restrict y_p   = y_t;
+        const float *restrict dyd_p = dyd_o_t;
+        const float *restrict h_p   = h_t;
+        float *restrict dh_p        = dh_work;
+
+        for (int j = 0; j < H; ++j) {
+            dh_p[j] = 0.0f;
         }
 
         // dE/do_t is derived on the fly so de_dy stays intact
         for (int k = 0; k < O; ++k) {
-            const float dE_do  = softmax_out ? (y_t[k] * (de_t[k] - sm_sum)) : (de_t[k] * dyd_o_t[k]);
+            const float dE_do  = softmax_out ? (y_p[k] * (de_p[k] - sm_sum)) : (de_p[k] * dyd_p[k]);
             const int   row_hy = k * H;
 
             self->gb_y.ptr[k] += dE_do;
 
+            const float *restrict W_hy_row = self->W_hy.ptr + row_hy;
+            float *restrict gW_hy_row      = self->gW_hy.ptr + row_hy;
+
             for (int j = 0; j < H; ++j) {
-                self->gW_hy.ptr[row_hy + j] += dE_do * h_t[j];
-            }
-        }
-
-        // dh_t from the output = W_hy^T * dE/do_t
-        for (int j = 0; j < H; ++j) {
-            float sum = 0.0f;
-
-            for (int k = 0; k < O; ++k) {
-                const float dE_do = softmax_out ? (y_t[k] * (de_t[k] - sm_sum)) : (de_t[k] * dyd_o_t[k]);
-
-                sum += self->W_hy.ptr[(k * H) + j] * dE_do;
+                gW_hy_row[j] += dE_do * h_p[j];
             }
 
-            dh_work[j] = sum;
+            for (int j = 0; j < H; ++j) {
+                dh_p[j] += dE_do * W_hy_row[j];
+            }
         }
 
         // add recurrent contribution W_hh^T * da_{t+1}
         for (int j = 0; j < H; ++j) {
-            float sum = 0.0f;
+            const float *restrict W_hh_col = self->W_hh.ptr + j;
+            const float *restrict da       = da_next;
+            float sum                      = 0.0f;
 
             for (int i = 0; i < H; ++i) {
-                sum += self->W_hh.ptr[(i * H) + j] * da_next[i];
+                sum += W_hh_col[i * H] * da[i];
             }
 
-            dh_work[j] += sum;
+            dh_p[j] += sum;
         }
 
         // da_t = dh_t * act_h'(a_t)
         for (int j = 0; j < H; ++j) {
-            dh_work[j] *= dh_da_t[j];
+            dh_p[j] *= dh_da_t[j];
         }
 
         // accumulate hidden-layer gradients
         for (int j = 0; j < H; ++j) {
-            const float da_j   = dh_work[j];
+            const float da_j   = dh_p[j];
             const int   row_ih = j * I;
 
             self->gb_h.ptr[j] += da_j;
 
+            const float *restrict x_row = x_t;
+            float *restrict gW_ih_row   = self->gW_ih.ptr + row_ih;
+
             for (int i = 0; i < I; ++i) {
-                self->gW_ih.ptr[row_ih + i] += da_j * x_t[i];
+                gW_ih_row[i] += da_j * x_row[i];
             }
         }
 
@@ -1086,27 +1097,33 @@ static void Step_Errors(struct g_elman_t *self) {
 
         if (h_prev_t != NULL) {
             for (int j = 0; j < H; ++j) {
-                const float da_j   = dh_work[j];
+                const float da_j   = dh_p[j];
                 const int   row_hh = j * H;
 
+                const float *restrict h_row = h_prev_t;
+                float *restrict gW_hh_row   = self->gW_hh.ptr + row_hh;
+
                 for (int i = 0; i < H; ++i) {
-                    self->gW_hh.ptr[row_hh + i] += da_j * h_prev_t[i];
+                    gW_hh_row[i] += da_j * h_row[i];
                 }
             }
         }
 
         // optional dE/dx_t = W_ih^T * da_t
         if (self->de_dx.ptr != NULL) {
-            float *dx_t = self->de_dx.ptr + ((size_t)t * (size_t)I);
+            float *restrict dx_t = self->de_dx.ptr + ((size_t)t * (size_t)I);
 
             for (int i = 0; i < I; ++i) {
-                float sum = 0.0f;
+                dx_t[i] = 0.0f;
+            }
 
-                for (int j = 0; j < H; ++j) {
-                    sum += self->W_ih.ptr[(j * I) + i] * dh_work[j];
+            for (int j = 0; j < H; ++j) {
+                const float *restrict W_ih_row = self->W_ih.ptr + (j * I);
+                const float da_j               = dh_p[j];
+
+                for (int i = 0; i < I; ++i) {
+                    dx_t[i] += da_j * W_ih_row[i];
                 }
-
-                dx_t[i] = sum;
             }
         }
 
