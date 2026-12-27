@@ -6,12 +6,8 @@ find_program(CMAKE_CXX_COMPILER NAMES clang++ g++)
 
 project(g_nnet VERSION 1.0)
 
-# SIMD / vectorization-friendly build flags.
-if(MSVC)
-    add_compile_options(/O2 /fp:fast /arch:AVX2)
-elseif(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
-    add_compile_options(-O3 -march=native -fno-math-errno -fno-trapping-math)
-endif()
+# Shared compiler/optimization/vectorization settings.
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/BuildOptions.cmake)
 
 enable_testing()
 
