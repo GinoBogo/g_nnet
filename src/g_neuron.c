@@ -178,19 +178,23 @@ static void Step_Forward_Z(struct g_neuron_t *self) {
         const int j    = self->n_id;  // j-th neuron
         const int N    = page->x.len; // number of inputs
 
-        float *Xj = page->x.ptr;
-        float *Wj = f_matrix_row(&page->w, j);
-        float *Z  = page->z.ptr;
+        const f_matrix_t w = page->w;
 
-        if ((Wj == NULL) || (Xj == NULL) || (Z == NULL)) {
+        // Preserve f_matrix_row semantics, plus room for the bias at index N.
+        if ((w.ptr == NULL) || (w.col <= 0) || (j < 0) || (j >= w.row) || (w.col <= N) || (page->x.ptr == NULL) || (page->z.ptr == NULL)) {
             return; // page mutated after Create: skip this neuron safely
         }
 
-        Z[j] = Wj[N]; // bias of j-th neuron
+        float *restrict Xj = page->x.ptr;
+        // DIRECT POINTER MATH: replaces f_matrix_row(&page->w, j)
+        float *restrict Wj = w.ptr + (j * w.col);
+        float *Z           = page->z.ptr;
 
+        float acc = Wj[N]; // bias of j-th neuron
         for (int i = 0; i < N; ++i) {
-            Z[j] += Wj[i] * Xj[i]; // i-th input of j-th neuron
+            acc += Wj[i] * Xj[i]; // i-th input of j-th neuron
         }
+        Z[j] = acc;
     }
 }
 

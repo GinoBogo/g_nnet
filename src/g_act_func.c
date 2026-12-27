@@ -19,7 +19,7 @@
 // -----------------------------------------------------------------------------
 // SECTION: local types
 
-typedef void (*g_act_func_batch_call_t)(g_act_func_args_t args, const float *z, float *y, float *dy_dz, int n);
+typedef void (*g_act_func_batch_call_t)(g_act_func_args_t args, const float *restrict z, float *restrict y, float *restrict dy_dz, int n);
 
 typedef struct _af_batch_entry_t {
     g_act_func_alone_call_t alone;
@@ -183,8 +183,8 @@ static inline void _af_elu_at(g_act_func_args_t args, const float *z, float *y, 
 /**
  * @brief SOFTPLUS activation: y = log(1 + exp(z)).
  *
- * Numerically stable branch form (expf only on non-positive args) so large
- * |z| cannot overflow to inf/NaN.
+ * Numerically stable branchless form (expf is evaluated on -|z|) so large |z|
+ * cannot overflow to inf/NaN.
  *
  * @param[in]  args  Activation arguments (unused).
  * @param[in]  z     Pre-activation buffer, n elements.
@@ -192,26 +192,17 @@ static inline void _af_elu_at(g_act_func_args_t args, const float *z, float *y, 
  * @param[out] dy_dz Derivative buffer, n elements.
  * @param[in]  i     Neuron index within the buffers.
  *
- * @note Derivative dy/dz = sigmoid(z), computed stably per branch.
+ * @note Derivative dy/dz = sigmoid(z), selected by the sign of z.
  */
 static inline void _af_softplus_at(g_act_func_args_t args, const float *z, float *y, float *dy_dz, int i) {
     (void)args;
 
-    const float v = z[i];
+    const float v     = z[i];
+    const float e     = expf(-fabsf(v)); // exponent is always <= 0: no overflow
+    const float denom = 1.0f + e;
 
-    // Numerically stable form: expf() is only evaluated on non-positive
-    // arguments, so large |v| cannot overflow to inf/NaN.
-    if (v >= 0.0f) {
-        const float e = expf(-v);
-
-        y[i]     = v + log1pf(e);
-        dy_dz[i] = 1.0f / (1.0f + e);
-    } else {
-        const float e = expf(v);
-
-        y[i]     = log1pf(e);
-        dy_dz[i] = e / (1.0f + e);
-    }
+    y[i]     = fmaxf(v, 0.0f) + log1pf(e);
+    dy_dz[i] = (v >= 0.0f) ? (1.0f / denom) : (e / denom);
 }
 
 /**
@@ -226,30 +217,27 @@ static inline void _af_softplus_at(g_act_func_args_t args, const float *z, float
  * @param[in]  i     Neuron index within the buffers.
  *
  * @note Derivative dy/dz = 0.5*(1 + tanh(u)) + 0.5*z*(1 - tanh(u)^2)*u'(z),
- *       with u'(z) = sqrt(2/pi)*(1 + 3*0.044715*z^2). |z| >= 10 short-circuits
- *       to the saturated limits (z, 1) and (0, 0).
+ *       with u'(z) = sqrt(2/pi)*(1 + 3*0.044715*z^2). The polynomial input is
+ *       clamped to [-10, 10] and the saturated limits (z, 1) and (0, 0) are
+ *       selected for |z| >= 10 without branches.
  */
 static inline void _af_gelu_at(g_act_func_args_t args, const float *z, float *y, float *dy_dz, int i) {
     (void)args;
 
     const float v = z[i];
+    // Clamp only the polynomial/tanh input; final outputs use selects below
+    // so saturated values (including huge finite values and +/-Inf) never
+    // produce 0 * Inf NaNs in the derivative.
+    const float vc = (v >= 10.0f) ? 10.0f : ((v <= -10.0f) ? -10.0f : v);
+    const float u  = 0.79788456f * vc * (1.0f + 0.044715f * vc * vc);
+    const float t  = tanhf(u);
 
-    if (v >= 10.0f) { // saturated: GELU(z) == z, derivative 1
-        y[i]     = v;
-        dy_dz[i] = 1.0f;
-    } else if (v <= -10.0f) { // saturated: GELU(z) == 0, derivative 0
-        y[i]     = 0.0f;
-        dy_dz[i] = 0.0f;
-    } else {
-        const float u = 0.79788456f * v * (1.0f + 0.044715f * v * v);
-        const float t = tanhf(u);
+    const float y_act  = 0.5f * vc * (1.0f + t);
+    const float du     = 0.79788456f * (1.0f + 0.134145f * vc * vc);
+    const float dy_act = (0.5f * (1.0f + t)) + (0.5f * vc * (1.0f - (t * t)) * du);
 
-        y[i] = 0.5f * v * (1.0f + t);
-
-        const float du = 0.79788456f * (1.0f + 0.134145f * v * v);
-
-        dy_dz[i] = (0.5f * (1.0f + t)) + (0.5f * v * (1.0f - (t * t)) * du);
-    }
+    y[i]     = (v >= 10.0f) ? v : ((v <= -10.0f) ? 0.0f : y_act);
+    dy_dz[i] = (v >= 10.0f) ? 1.0f : ((v <= -10.0f) ? 0.0f : dy_act);
 }
 
 /**
@@ -269,19 +257,13 @@ static inline void _af_gelu_at(g_act_func_args_t args, const float *z, float *y,
 static inline void _af_hard_swish_at(g_act_func_args_t args, const float *z, float *y, float *dy_dz, int i) {
     (void)args;
 
-    const float v = z[i];
-    const float r = v + 3.0f;
+    const float v        = z[i];
+    const float r        = v + 3.0f;
+    const float y_inner  = v * r * (1.0f / 6.0f);
+    const float dy_inner = (2.0f * v + 3.0f) * (1.0f / 6.0f);
 
-    if (r <= 0.0f) {
-        y[i]     = 0.0f;
-        dy_dz[i] = 0.0f;
-    } else if (r >= 6.0f) {
-        y[i]     = v;
-        dy_dz[i] = 1.0f;
-    } else {
-        y[i]     = v * r * (1.0f / 6.0f);
-        dy_dz[i] = (2.0f * v + 3.0f) * (1.0f / 6.0f);
-    }
+    y[i]     = (r <= 0.0f) ? 0.0f : ((r >= 6.0f) ? v : y_inner);
+    dy_dz[i] = (r <= 0.0f) ? 0.0f : ((r >= 6.0f) ? 1.0f : dy_inner);
 }
 
 /**
@@ -389,75 +371,92 @@ static void _af_softmax(g_page_t *page, int n_id) {
 // -----------------------------------------------------------------------------
 // SECTION: batch callbacks
 
-static void _af_linear_batch(g_act_func_args_t args, const float *z, float *y, float *dy_dz, int n) {
+static void _af_linear_batch(g_act_func_args_t args, const float *restrict z, float *restrict y, float *restrict dy_dz, int n) {
     for (int i = 0; i < n; ++i) {
         _af_linear_at(args, z, y, dy_dz, i);
     }
 }
 
-static void _af_tanh_batch(g_act_func_args_t args, const float *z, float *y, float *dy_dz, int n) {
+static void _af_tanh_batch(g_act_func_args_t args, const float *restrict z, float *restrict y, float *restrict dy_dz, int n) {
     for (int i = 0; i < n; ++i) {
         _af_tanh_at(args, z, y, dy_dz, i);
     }
 }
 
-static void _af_relu_batch(g_act_func_args_t args, const float *z, float *y, float *dy_dz, int n) {
+static void _af_relu_batch(g_act_func_args_t args, const float *restrict z, float *restrict y, float *restrict dy_dz, int n) {
     for (int i = 0; i < n; ++i) {
         _af_relu_at(args, z, y, dy_dz, i);
     }
 }
 
-static void _af_leaky_relu_batch(g_act_func_args_t args, const float *z, float *y, float *dy_dz, int n) {
+static void _af_leaky_relu_batch(g_act_func_args_t args, const float *restrict z, float *restrict y, float *restrict dy_dz, int n) {
+    const float alpha = args.ptr[0];
+
     for (int i = 0; i < n; ++i) {
-        _af_leaky_relu_at(args, z, y, dy_dz, i);
+        const float v = z[i];
+
+        y[i]     = v > 0.0f ? v : alpha * v;
+        dy_dz[i] = v > 0.0f ? 1.0f : alpha;
     }
 }
 
-static void _af_prelu_batch(g_act_func_args_t args, const float *z, float *y, float *dy_dz, int n) {
+static void _af_prelu_batch(g_act_func_args_t args, const float *restrict z, float *restrict y, float *restrict dy_dz, int n) {
     for (int i = 0; i < n; ++i) {
         _af_prelu_at(args, z, y, dy_dz, i);
     }
 }
 
-static void _af_swish_batch(g_act_func_args_t args, const float *z, float *y, float *dy_dz, int n) {
+static void _af_swish_batch(g_act_func_args_t args, const float *restrict z, float *restrict y, float *restrict dy_dz, int n) {
     for (int i = 0; i < n; ++i) {
         _af_swish_at(args, z, y, dy_dz, i);
     }
 }
 
-static void _af_elu_batch(g_act_func_args_t args, const float *z, float *y, float *dy_dz, int n) {
+static void _af_elu_batch(g_act_func_args_t args, const float *restrict z, float *restrict y, float *restrict dy_dz, int n) {
+    const float alpha = args.ptr[0];
+
     for (int i = 0; i < n; ++i) {
-        _af_elu_at(args, z, y, dy_dz, i);
+        const float v   = z[i];
+        const float out = v > 0.0f ? v : alpha * (expf(v) - 1.0f);
+
+        y[i]     = out;
+        dy_dz[i] = v > 0.0f ? 1.0f : out + alpha;
     }
 }
 
-static void _af_softplus_batch(g_act_func_args_t args, const float *z, float *y, float *dy_dz, int n) {
+static void _af_softplus_batch(g_act_func_args_t args, const float *restrict z, float *restrict y, float *restrict dy_dz, int n) {
     for (int i = 0; i < n; ++i) {
         _af_softplus_at(args, z, y, dy_dz, i);
     }
 }
 
-static void _af_gelu_batch(g_act_func_args_t args, const float *z, float *y, float *dy_dz, int n) {
+static void _af_gelu_batch(g_act_func_args_t args, const float *restrict z, float *restrict y, float *restrict dy_dz, int n) {
     for (int i = 0; i < n; ++i) {
         _af_gelu_at(args, z, y, dy_dz, i);
     }
 }
 
-static void _af_hard_swish_batch(g_act_func_args_t args, const float *z, float *y, float *dy_dz, int n) {
+static void _af_hard_swish_batch(g_act_func_args_t args, const float *restrict z, float *restrict y, float *restrict dy_dz, int n) {
     for (int i = 0; i < n; ++i) {
         _af_hard_swish_at(args, z, y, dy_dz, i);
     }
 }
 
-static void _af_sigmoid_batch(g_act_func_args_t args, const float *z, float *y, float *dy_dz, int n) {
+static void _af_sigmoid_batch(g_act_func_args_t args, const float *restrict z, float *restrict y, float *restrict dy_dz, int n) {
     for (int i = 0; i < n; ++i) {
         _af_sigmoid_at(args, z, y, dy_dz, i);
     }
 }
 
-static void _af_softmax_batch(g_act_func_args_t args, const float *z, float *y, float *dy_dz, int n) {
+static void _af_softmax_batch(g_act_func_args_t args, const float *restrict z, float *restrict y, float *restrict dy_dz, int n) {
+    const float sum_exp = args.ptr[0];
+    const float z_max   = args.ptr[1];
+
     for (int i = 0; i < n; ++i) {
-        _af_softmax_at(args, z, y, dy_dz, i);
+        const float v = expf(z[i] - z_max) / sum_exp;
+
+        y[i]     = v;
+        dy_dz[i] = v * (1.0f - v);
     }
 }
 

@@ -12,7 +12,7 @@ set -euo pipefail
 
 clear
 
-BUILD_TYPE=${1:-Debug}
+BUILD_TYPE=${1:-Release}
 
 echo "Build type: $BUILD_TYPE"
 

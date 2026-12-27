@@ -558,8 +558,7 @@ static void Step_Forward(struct g_layer_t *self) {
 
             float Z_max = Z[0];
             for (int j = 1; j < P; ++j) {
-                if (Z[j] > Z_max)
-                    Z_max = Z[j];
+                Z_max = (Z[j] > Z_max) ? Z[j] : Z_max;
             }
 
             float sum_exp = expf(Z[0] - Z_max);
@@ -628,23 +627,29 @@ static void Step_Errors(struct g_layer_t *self, struct g_layer_t *next) {
             }
 
             // Optimization: i-outer / j-inner AXPY over contiguous weight rows
-            // (hoists f_matrix_row and dE_dz_i; restrict enables inner-loop
-            // vectorization).
+            // (direct row pointers and restrict enable inner-loop vectorization).
+            const int    w_col  = next->page->w.col;
+            const int    w_row  = next->page->w.row;
+            const float *w_base = next->page->w.ptr;
+
             float *restrict out       = dE_dy_k0;
             const float *restrict de1 = dE_dy_k1;
             const float *restrict dz1 = dy_dz_k1;
             const float *restrict y1  = next->page->y.ptr;
 
-            for (int j = 0; j < P0; ++j) {
-                out[j] = 0.0f;
+            // Equivalent to storing +0.0f for each element; guard P0 > 0 so a
+            // mutated/negative length cannot wrap size_t.
+            if (P0 > 0) {
+                memset(out, 0, (size_t)P0 * sizeof(float));
             }
 
-            for (int i = 0; i < P1; ++i) {
-                float *restrict Wi = f_matrix_row(&next->page->w, i);
+            // Preserve f_matrix_row semantics: NULL ptr / non-positive col ->
+            // no rows; out-of-range rows are skipped.
+            const int rows = ((w_base != NULL) && (w_col > 0) && (w_row > 0)) ? ((w_row < P1) ? w_row : P1) : 0;
 
-                if (Wi == NULL) {
-                    continue;
-                }
+            for (int i = 0; i < rows; ++i) {
+                // DIRECT POINTER MATH: replaces f_matrix_row(&next->page->w, i)
+                const float *restrict Wi = w_base + (i * w_col);
 
                 const float dE_dz_i = is_softmax ? (y1[i] * (de1[i] - softmax_sum)) : (de1[i] * dz1[i]);
 
@@ -742,16 +747,24 @@ static void Step_Backward(struct g_layer_t *self) {
             }
         }
 
+        const int w_col  = self->page->w.col;
+        const int w_row  = self->page->w.row;
+        const int v_col  = self->page->velocity.col;
+        const int v_row  = self->page->velocity.row;
+        float    *w_base = self->page->w.ptr;
+        float    *v_base = self->page->velocity.ptr;
+
         for (int j = 0; j < P; ++j) {
             const float dE_dz_j = is_softmax ? (self->page->y.ptr[j] * (dE_dy[j] - softmax_sum)) : (dE_dy[j] * dy_dz[j]);
 
-            float *Xj = &self->page->x.ptr[0];
-            float *Wj = f_matrix_row(&self->page->w, j);
-            float *Vj = f_matrix_row(&self->page->velocity, j);
-
-            if (Wj == NULL) {
+            // Preserve f_matrix_row semantics for the weight row.
+            if ((w_base == NULL) || (w_col <= 0) || (j >= w_row)) {
                 continue;
             }
+
+            const float *restrict Xj = self->page->x.ptr;
+            float *restrict Wj       = w_base + (j * w_col);
+            float *restrict Vj       = ((v_base != NULL) && (v_col > 0) && (j < v_row)) ? (v_base + (j * v_col)) : NULL;
 
             if (Vj != NULL) {
                 for (int i = 0; i < N; ++i) {
